@@ -66,6 +66,10 @@
     #backlog-chart svg { display: block; width: 100%; height: auto; touch-action: none; }
     .bl-readout { color: #ddd; font-variant-numeric: tabular-nums; min-height: 1.3em; }
     .bl-legend { color: #888; font-size: 0.8em; }
+    .bl-legend-item { background: none; border: 0; padding: 0.1em 0.3em; color: inherit;
+                      font: inherit; cursor: pointer; }
+    .bl-legend-item:hover { color: #ddd; }
+    .bl-legend-item.is-off { opacity: 0.45; text-decoration: line-through; }
     #backlog-months:empty { display: none; }
     #backlog-months { margin-top: 0.7rem; padding-top: 0.5rem; border-top: 1px solid #2c2c2c; }
     #backlog-months svg { display: block; width: 100%; height: auto; touch-action: none; }
@@ -2286,23 +2290,47 @@ var BL_LINES = [
   {key: 'total',  idx: 3, y: 'ty', color: '#a0a0a0', label: 'backlogLegendAll'}
 ];
 var BL_EXTRA = BL_LINES.slice(1);
+// Lines switched off through the legend. The whole archive is an order of
+// magnitude above the other two and would squash them, so it starts hidden.
+var BL_DEFAULT_HIDDEN = {total: true};
+var BL_HIDDEN_KEY = 'yt_backlog_hidden';
+var blHidden = loadBacklogHidden();
 
-function backlogChartPoints(daily) {
+function loadBacklogHidden() {
+  try {
+    var saved = JSON.parse(localStorage.getItem(BL_HIDDEN_KEY) || 'null');
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved;
+  } catch (e) {}
+  return Object.assign({}, BL_DEFAULT_HIDDEN);
+}
+
+function toggleBacklogLine(key) {
+  blHidden[key] = !blHidden[key];
+  try { localStorage.setItem(BL_HIDDEN_KEY, JSON.stringify(blHidden)); } catch (e) {}
+  renderBacklogChart();
+}
+
+function backlogChartPoints(daily, hidden) {
   // Pure geometry, so the placement is testable without a DOM. Fewer than
   // two days is not a trend -- no chart at all. A day may carry the unread
   // count and the archive size as third and fourth value; where it does not
   // (null or absent), that point's value and coordinate stay null.
+  // The axis starts at 0 and reaches the largest value of the lines not in
+  // `hidden`, so switching a line off rescales to the ones left.
   if (!Array.isArray(daily) || daily.length < 2) return null;
+  hidden = hidden || {};
   var num = function (v) { return typeof v === 'number' ? v : null; };
   var days = daily.map(function (d) { return backlogDayNumber(d[0]); });
   var values = [];
   daily.forEach(function (d) {
-    BL_LINES.forEach(function (l) { if (num(d[l.idx]) !== null) values.push(d[l.idx]); });
+    BL_LINES.forEach(function (l) {
+      if (!hidden[l.key] && num(d[l.idx]) !== null) values.push(d[l.idx]);
+    });
   });
   var d0 = days[0], d1 = days[days.length - 1];
-  var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
-  var realLo = lo, realHi = hi;
-  if (hi === lo) { lo -= 1; hi += 1; }   // a flat line sits in the middle
+  var lo = 0, hi = values.length ? Math.max.apply(null, values) : 0;
+  var realHi = hi;
+  if (hi <= lo) hi = lo + 1;   // nothing visible, or only zeros
   var pw = BL_W - BL_PAD.left - BL_PAD.right;
   var ph = BL_H - BL_PAD.top - BL_PAD.bottom;
   var span = Math.max(1, d1 - d0);
@@ -2312,7 +2340,7 @@ function backlogChartPoints(daily) {
     present[l.key] = daily.some(function (d) { return num(d[l.idx]) !== null; });
   });
   return {
-    lo: realLo, hi: realHi, yOf: yOf, present: present,
+    lo: lo, hi: realHi, yOf: yOf, present: present,
     hasUnread: present.unread,
     points: daily.map(function (d, i) {
       var p = {day: d[0], x: BL_PAD.left + (days[i] - d0) / span * pw};
@@ -2326,27 +2354,34 @@ function backlogChartPoints(daily) {
   };
 }
 
-function backlogChartSvg(daily, s) {
-  var g = backlogChartPoints(daily);
+function backlogChartSvg(daily, s, hidden) {
+  hidden = hidden || {};
+  var g = backlogChartPoints(daily, hidden);
   if (!g) return '';
   var pts = g.points, n = pts.length;
   var r1 = function (v) { return Math.round(v * 10) / 10; };
   var spacing = (BL_W - BL_PAD.left - BL_PAD.right) / Math.max(1, n - 1);
   var r = Math.max(1.5, Math.min(3.5, spacing * 0.35));
   var baseY = BL_H - BL_PAD.bottom;
-  var shown = BL_LINES.filter(function (l) { return l.key === 'count' || g.present[l.key]; });
+  var available = BL_LINES.filter(function (l) { return l.key === 'count' || g.present[l.key]; });
+  var shown = available.filter(function (l) { return !hidden[l.key]; });
   var out = [];
   out.push('<div class="bl-readout"></div>');
-  if (shown.length > 1) {
-    out.push('<div class="bl-legend">' + shown.map(function (l) {
-      return '<span style="color:' + l.color + '">\u25cf</span> ' + escHtml(s[l.label]);
+  if (available.length > 1) {
+    // Each entry switches its line on and off (toggleBacklogLine()).
+    out.push('<div class="bl-legend">' + available.map(function (l) {
+      var off = !!hidden[l.key];
+      return '<button type="button" class="bl-legend-item' + (off ? ' is-off' : '') +
+             '" data-line="' + l.key + '" aria-pressed="' + (off ? 'false' : 'true') + '">' +
+             '<span style="color:' + l.color + '">\u25cf</span> ' + escHtml(s[l.label]) +
+             '</button>';
     }).join(' ') + '</div>');
   }
   out.push('<svg viewBox="0 0 ' + BL_W + ' ' + BL_H + '" role="img" aria-label="' +
            escHtml(s.backlogChartLabel(n)) + '">');
   // Recessive frame: a baseline and one gridline each at max and min.
   [g.hi, g.lo].forEach(function (c, i) {
-    if (i === 1 && g.hi === g.lo) return;
+    if (i === 0 && g.hi === g.lo) return;
     var y = r1(g.yOf(c));
     out.push('<line x1="' + BL_PAD.left + '" x2="' + (BL_W - BL_PAD.right) + '" y1="' + y +
              '" y2="' + y + '" stroke="#2c2c2c" stroke-width="1"/>');
@@ -2393,31 +2428,41 @@ function backlogChartSvg(daily, s) {
   return out.join('');
 }
 
-function backlogReadoutText(p, s) {
+function backlogReadoutText(p, s, hidden) {
+  // The values of the visible lines; the day always leads.
   if (!p) return '';
-  var text = s.backlogDay(p.day) + ': ' + p.count;
-  if (typeof p.unread === 'number') text += ' \u00b7 ' + s.backlogLegendUnread + ' ' + p.unread;
-  if (typeof p.total === 'number') text += ' \u00b7 ' + s.backlogLegendAll + ' ' + p.total;
-  return text;
+  hidden = hidden || {};
+  var parts = [];
+  BL_LINES.forEach(function (l) {
+    if (hidden[l.key] || typeof p[l.key] !== 'number') return;
+    parts.push(l.key === 'count' ? String(p.count) : s[l.label] + ' ' + p[l.key]);
+  });
+  return s.backlogDay(p.day) + ': ' + (parts.length ? parts.join(' \u00b7 ') : '\u2014');
 }
 
 function renderBacklogChart() {
   var box = document.getElementById('backlog-chart');
   if (!box || !BACKLOG) return;
   var s = backlogStrings();
-  box.innerHTML = backlogChartSvg(BACKLOG.daily, s);
-  var g = backlogChartPoints(BACKLOG.daily);
+  box.innerHTML = backlogChartSvg(BACKLOG.daily, s, blHidden);
+  var g = backlogChartPoints(BACKLOG.daily, blHidden);
   if (!g || !box.querySelector) return;
+  Array.prototype.forEach.call(box.querySelectorAll('.bl-legend-item'), function (btn) {
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();   // the document handler would close the panel
+      toggleBacklogLine(btn.getAttribute('data-line'));
+    });
+  });
   var svg = box.querySelector('svg');
   var readout = box.querySelector('.bl-readout');
   var his = box.querySelectorAll('.bl-hi');
   var guide = box.querySelector('.bl-guide');
-  if (!svg || !readout || !his.length || !guide) return;
+  if (!svg || !readout || !guide) return;
   var yKey = {};
   BL_LINES.forEach(function (l) { yKey[l.key] = l.y; });
   var last = g.points[g.points.length - 1];
   function show(p, active) {
-    readout.textContent = backlogReadoutText(p, s);
+    readout.textContent = backlogReadoutText(p, s, blHidden);
     Array.prototype.forEach.call(his, function (hi) {
       var y = p[yKey[hi.getAttribute('data-line')]];
       if (y === null || y === undefined) {

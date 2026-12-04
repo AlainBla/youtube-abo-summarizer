@@ -227,7 +227,8 @@ def test_points_are_spaced_by_date_so_a_missing_day_stays_a_gap():
     ys = {p["count"]: p["y"] for p in g["points"]}
     # Higher backlog is higher on screen, i.e. a smaller y.
     assert ys[410] < ys[400] < ys[380]
-    assert (g["lo"], g["hi"]) == (380, 410)
+    # The axis starts at zero.
+    assert (g["lo"], g["hi"]) == (0, 410)
 
 
 @pytest.mark.skipif(not node_available(), reason="node not installed")
@@ -273,7 +274,7 @@ DAILY_UNREAD = [["2026-09-01", 400, None, 900], ["2026-09-02", 410, 300, 910],
 @pytest.mark.skipif(not node_available(), reason="node not installed")
 def test_all_lines_share_one_scale_and_start_where_their_data_does():
     g = _chart("backlogChartPoints(%s)" % json.dumps(DAILY_UNREAD))
-    assert (g["lo"], g["hi"]) == (250, 950)
+    assert (g["lo"], g["hi"]) == (0, 950)
     assert g["present"] == {"unread": True, "total": True}
     pts = g["points"]
     assert pts[0]["unread"] is None and pts[0]["uy"] is None
@@ -291,6 +292,8 @@ def test_the_svg_draws_three_lines_with_a_legend():
     # 3 backlog + 2 unread + 3 archive dots, one hidden highlight per line.
     assert svg.count("<circle") == 3 + 2 + 3 + 3
     assert "ungelesen" in svg and "Bestand" in svg and "alle" in svg
+    # Every legend entry is a toggle, all on when nothing is hidden.
+    assert svg.count('class="bl-legend-item"') == 3
     # Pairs only: one line, no legend.
     plain = _chart("backlogChartSvg(%s, I18N.de)" % json.dumps(DAILY))
     assert "bl-line-unread" not in plain and "bl-legend" not in plain
@@ -300,8 +303,37 @@ def test_the_svg_draws_three_lines_with_a_legend():
 def test_the_readout_names_every_value_the_day_has():
     assert _chart("backlogReadoutText({day: '2026-09-02', count: 410, unread: 300, total: 910}, I18N.de)") \
         == "02.09.: 410 \u00b7 ungelesen 300 \u00b7 alle 910"
+    assert _chart("backlogReadoutText({day: '2026-09-02', count: 410, unread: 300, total: 910}, I18N.de, {total: true})") \
+        == "02.09.: 410 \u00b7 ungelesen 300"
     assert _chart("backlogReadoutText({day: '2026-09-01', count: 400, unread: null, total: null}, I18N.de)") \
         == "01.09.: 400"
+
+
+@pytest.mark.skipif(not node_available(), reason="node not installed")
+def test_a_hidden_line_is_not_drawn_and_leaves_the_scale():
+    g = _chart("backlogChartPoints(%s, {total: true})" % json.dumps(DAILY_UNREAD))
+    assert (g["lo"], g["hi"]) == (0, 410)
+    svg = _chart("backlogChartSvg(%s, I18N.de, {total: true})" % json.dumps(DAILY_UNREAD))
+    assert "bl-line-total" not in svg and "bl-hi-total" not in svg
+    # Its legend entry stays, struck through, so it can be switched back on.
+    assert 'class="bl-legend-item is-off" data-line="total" aria-pressed="false"' in svg
+
+
+@pytest.mark.skipif(not node_available(), reason="node not installed")
+def test_the_archive_line_starts_hidden_and_the_legend_toggles_it():
+    snippet = """
+    toggleBacklogPanel();
+    var box = document.getElementById('backlog-chart');
+    var before = box.innerHTML.indexOf('bl-line-total') >= 0;
+    toggleBacklogLine('total');
+    var after = box.innerHTML.indexOf('bl-line-total') >= 0;
+    console.log(JSON.stringify([before, after, localStorage.getItem('yt_backlog_hidden')]));
+    process.exit(0);
+    """
+    out = json.loads(run_node(_script(dict(BACKLOG, daily=DAILY_UNREAD)), snippet)
+                     .strip().splitlines()[-1])
+    assert out[0] is False and out[1] is True
+    assert json.loads(out[2]) == {"total": False}
 
 
 # ── export.py: record first, then read the series back ───────────────────────
