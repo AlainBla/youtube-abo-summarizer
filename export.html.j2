@@ -65,6 +65,7 @@
     #backlog-chart { margin-top: 0.5rem; }
     #backlog-chart svg { display: block; width: 100%; height: auto; touch-action: none; }
     .bl-readout { color: #ddd; font-variant-numeric: tabular-nums; min-height: 1.3em; }
+    .bl-legend { color: #888; font-size: 0.8em; }
     #backlog-months:empty { display: none; }
     #backlog-months { margin-top: 0.7rem; padding-top: 0.5rem; border-top: 1px solid #2c2c2c; }
     #backlog-months svg { display: block; width: 100%; height: auto; touch-action: none; }
@@ -816,6 +817,8 @@ const I18N = {
     backlogToday: 'Bestand heute',
     backlogAgo: {d7: 'vor 7 Tagen', d30: 'vor 30 Tagen', d90: 'vor 3 Monaten'},
     backlogChartLabel: function (n) { return 'Bestand pro Tag, ' + n + (n === 1 ? ' Tag' : ' Tage'); },
+    backlogLegendTotal: 'Bestand',
+    backlogLegendUnread: 'ungelesen',
     backlogDay: function (iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.'; },
     monthsChartLabel: 'Videos pro Erscheinungsmonat',
     monthNames: ['Jan','Feb','M\u00e4r','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'],
@@ -939,6 +942,8 @@ const I18N = {
     backlogToday: 'Backlog today',
     backlogAgo: {d7: '7 days ago', d30: '30 days ago', d90: '3 months ago'},
     backlogChartLabel: function (n) { return 'Backlog per day, ' + n + (n === 1 ? ' day' : ' days'); },
+    backlogLegendTotal: 'Backlog',
+    backlogLegendUnread: 'unread',
     backlogDay: function (iso) {
       var m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
       return m[parseInt(iso.slice(5, 7), 10) - 1] + ' ' + parseInt(iso.slice(8, 10), 10);
@@ -2269,25 +2274,38 @@ function backlogDayNumber(iso) {
   return Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
 }
 
+var BL_TOTAL = '#6ea8fe', BL_UNREAD = '#f0883e';
+
 function backlogChartPoints(daily) {
   // Pure geometry, so the placement is testable without a DOM. Fewer than
-  // two days is not a trend -- no chart at all.
+  // two days is not a trend -- no chart at all. A day may carry a third
+  // value, the unread count (the second line); days recorded before that
+  // existed have none, and their `unread` stays null.
   if (!Array.isArray(daily) || daily.length < 2) return null;
   var days = daily.map(function (d) { return backlogDayNumber(d[0]); });
-  var counts = daily.map(function (d) { return d[1]; });
+  var values = [];
+  daily.forEach(function (d) {
+    values.push(d[1]);
+    if (typeof d[2] === 'number') values.push(d[2]);
+  });
   var d0 = days[0], d1 = days[days.length - 1];
-  var lo = Math.min.apply(null, counts), hi = Math.max.apply(null, counts);
+  var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
+  var realLo = lo, realHi = hi;
   if (hi === lo) { lo -= 1; hi += 1; }   // a flat line sits in the middle
   var pw = BL_W - BL_PAD.left - BL_PAD.right;
   var ph = BL_H - BL_PAD.top - BL_PAD.bottom;
   var span = Math.max(1, d1 - d0);
+  var yOf = function (c) { return BL_PAD.top + (hi - c) / (hi - lo) * ph; };
   return {
-    lo: Math.min.apply(null, counts), hi: Math.max.apply(null, counts),
+    lo: realLo, hi: realHi, yOf: yOf,
+    hasUnread: daily.some(function (d) { return typeof d[2] === 'number'; }),
     points: daily.map(function (d, i) {
+      var unread = typeof d[2] === 'number' ? d[2] : null;
       return {
-        day: d[0], count: d[1],
+        day: d[0], count: d[1], unread: unread,
         x: BL_PAD.left + (days[i] - d0) / span * pw,
-        y: BL_PAD.top + (hi - d[1]) / (hi - lo) * ph
+        y: yOf(d[1]),
+        uy: unread === null ? null : yOf(unread)
       };
     })
   };
@@ -2298,20 +2316,22 @@ function backlogChartSvg(daily, s) {
   if (!g) return '';
   var pts = g.points, n = pts.length;
   var r1 = function (v) { return Math.round(v * 10) / 10; };
-  var yOf = function (c) {
-    return pts.filter(function (p) { return p.count === c; })[0].y;
-  };
   var spacing = (BL_W - BL_PAD.left - BL_PAD.right) / Math.max(1, n - 1);
   var r = Math.max(1.5, Math.min(3.5, spacing * 0.35));
   var baseY = BL_H - BL_PAD.bottom;
   var out = [];
   out.push('<div class="bl-readout"></div>');
+  if (g.hasUnread) {
+    out.push('<div class="bl-legend"><span style="color:' + BL_TOTAL + '">\u25cf</span> ' +
+             escHtml(s.backlogLegendTotal) + ' <span style="color:' + BL_UNREAD +
+             '">\u25cf</span> ' + escHtml(s.backlogLegendUnread) + '</div>');
+  }
   out.push('<svg viewBox="0 0 ' + BL_W + ' ' + BL_H + '" role="img" aria-label="' +
            escHtml(s.backlogChartLabel(n)) + '">');
   // Recessive frame: a baseline and one gridline each at max and min.
   [g.hi, g.lo].forEach(function (c, i) {
     if (i === 1 && g.hi === g.lo) return;
-    var y = r1(yOf(c));
+    var y = r1(g.yOf(c));
     out.push('<line x1="' + BL_PAD.left + '" x2="' + (BL_W - BL_PAD.right) + '" y1="' + y +
              '" y2="' + y + '" stroke="#2c2c2c" stroke-width="1"/>');
     out.push('<text x="' + (BL_PAD.left - 6) + '" y="' + y + '" dy="0.32em" text-anchor="end"' +
@@ -2324,15 +2344,36 @@ function backlogChartSvg(daily, s) {
            escHtml(s.backlogDay(pts[n - 1].day)) + '</text>');
   out.push('<line class="bl-guide" x1="0" x2="0" y1="' + BL_PAD.top + '" y2="' + baseY +
            '" stroke="#555" stroke-width="1" visibility="hidden"/>');
-  out.push('<polyline fill="none" stroke="#6ea8fe" stroke-width="2" stroke-linejoin="round"' +
-           ' stroke-linecap="round" points="' +
-           pts.map(function (p) { return r1(p.x) + ',' + r1(p.y); }).join(' ') + '"/>');
-  pts.forEach(function (p) {
-    out.push('<circle cx="' + r1(p.x) + '" cy="' + r1(p.y) + '" r="' + r1(r) +
-             '" fill="#6ea8fe" stroke="#1a1a1a" stroke-width="1"/>');
+  function line(list, yKey, color, cls) {
+    out.push('<polyline class="' + cls + '" fill="none" stroke="' + color +
+             '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
+             list.map(function (p) { return r1(p.x) + ',' + r1(p[yKey]); }).join(' ') + '"/>');
+  }
+  function dots(list, yKey, color) {
+    list.forEach(function (p) {
+      out.push('<circle cx="' + r1(p.x) + '" cy="' + r1(p[yKey]) + '" r="' + r1(r) +
+               '" fill="' + color + '" stroke="#1a1a1a" stroke-width="1"/>');
+    });
+  }
+  line(pts, 'y', BL_TOTAL, 'bl-line');
+  dots(pts, 'y', BL_TOTAL);
+  // The unread line runs only over days that carry the value. A day without
+  // it (recorded before the field existed) breaks the line rather than
+  // being bridged with an invented number.
+  var run = [];
+  var unreadPts = pts.filter(function (p) { return p.unread !== null; });
+  pts.concat([null]).forEach(function (p) {
+    if (p && p.unread !== null) { run.push(p); return; }
+    if (run.length > 1) line(run, 'uy', BL_UNREAD, 'bl-line-unread');
+    run = [];
   });
-  out.push('<circle class="bl-hi" r="' + r1(r + 1.5) + '" fill="#6ea8fe" stroke="#1a1a1a"' +
+  dots(unreadPts, 'uy', BL_UNREAD);
+  out.push('<circle class="bl-hi" r="' + r1(r + 1.5) + '" fill="' + BL_TOTAL + '" stroke="#1a1a1a"' +
            ' stroke-width="2" visibility="hidden"/>');
+  if (g.hasUnread) {
+    out.push('<circle class="bl-hi-unread" r="' + r1(r + 1.5) + '" fill="' + BL_UNREAD +
+             '" stroke="#1a1a1a" stroke-width="2" visibility="hidden"/>');
+  }
   // One transparent hit area over the whole plot: the nearest day wins, so
   // a point three pixels wide is still easy to land on with a finger.
   out.push('<rect class="bl-hit" x="' + BL_PAD.left + '" y="0" width="' +
@@ -2342,7 +2383,10 @@ function backlogChartSvg(daily, s) {
 }
 
 function backlogReadoutText(p, s) {
-  return p ? s.backlogDay(p.day) + ': ' + p.count : '';
+  if (!p) return '';
+  var text = s.backlogDay(p.day) + ': ' + p.count;
+  if (typeof p.unread === 'number') text += ' \u00b7 ' + s.backlogLegendUnread + ' ' + p.unread;
+  return text;
 }
 
 function renderBacklogChart() {
@@ -2355,6 +2399,7 @@ function renderBacklogChart() {
   var svg = box.querySelector('svg');
   var readout = box.querySelector('.bl-readout');
   var hi = box.querySelector('.bl-hi');
+  var hiUnread = box.querySelector('.bl-hi-unread');
   var guide = box.querySelector('.bl-guide');
   if (!svg || !readout || !hi || !guide) return;
   var last = g.points[g.points.length - 1];
@@ -2362,6 +2407,14 @@ function renderBacklogChart() {
     readout.textContent = backlogReadoutText(p, s);
     hi.setAttribute('cx', p.x); hi.setAttribute('cy', p.y);
     hi.setAttribute('visibility', 'visible');
+    if (hiUnread) {
+      if (p.uy === null) {
+        hiUnread.setAttribute('visibility', 'hidden');
+      } else {
+        hiUnread.setAttribute('cx', p.x); hiUnread.setAttribute('cy', p.uy);
+        hiUnread.setAttribute('visibility', 'visible');
+      }
+    }
     guide.setAttribute('x1', p.x); guide.setAttribute('x2', p.x);
     guide.setAttribute('visibility', active ? 'visible' : 'hidden');
   }

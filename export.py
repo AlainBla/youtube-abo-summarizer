@@ -31,7 +31,7 @@ DEFAULT_READ_DAYS = 30
 
 
 def record_backlog(user, read_days, all_videos, hours, personal_count, total_count,
-                   now=None) -> dict | None:
+                   unread_count=None, now=None) -> dict | None:
     """Append this run to the export history, then read the history back.
 
     In that order: the tooltip's "today" is this very run, so its record has
@@ -43,6 +43,9 @@ def record_backlog(user, read_days, all_videos, hours, personal_count, total_cou
     and --videos are deliberately *not* part of that key (they are not part of
     what the user asked to separate), so a restricted personal export lands in
     the same series as the full one and will look like a sudden drop.
+
+    `unread_count` (videos in the window the user has not marked read) is the
+    chart's second line. Records written before it existed simply lack it.
     """
     now = now or datetime.now(tz=timezone.utc)
     fp = export_stats.fingerprint(
@@ -55,6 +58,7 @@ def record_backlog(user, read_days, all_videos, hours, personal_count, total_cou
         **fp,
         "personal_count": personal_count,
         "total_count": total_count,
+        **({"unread_count": unread_count} if unread_count is not None else {}),
     })
     history = export_stats.series(export_stats.load(), fp)
     result = export_stats.backlog(history, now)
@@ -292,6 +296,7 @@ def main():
         backlog = record_backlog(
             args.user, args.read_days, args.all, args.hours,
             personal_count=len(personal), total_count=len(videos),
+            unread_count=sum(1 for v in videos if v["video_id"] not in read_ids),
         )
         full_path = full_sidecar_path(output_path)
         # The full archive is written first: the filtered page links to it, so

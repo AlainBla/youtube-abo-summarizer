@@ -266,6 +266,40 @@ def test_opening_the_panel_draws_the_chart():
     assert out.count("<circle") == len(DAILY) + 1
 
 
+DAILY_UNREAD = [["2026-09-01", 400], ["2026-09-02", 410, 300], ["2026-09-05", 380, 250]]
+
+
+@pytest.mark.skipif(not node_available(), reason="node not installed")
+def test_the_unread_line_shares_the_scale_and_starts_where_the_data_does():
+    g = _chart("backlogChartPoints(%s)" % json.dumps(DAILY_UNREAD))
+    # The scale covers both lines.
+    assert (g["lo"], g["hi"]) == (250, 410)
+    assert g["hasUnread"] is True
+    pts = g["points"]
+    assert pts[0]["unread"] is None and pts[0]["uy"] is None
+    assert pts[1]["unread"] == 300 and pts[1]["uy"] > pts[1]["y"]
+
+
+@pytest.mark.skipif(not node_available(), reason="node not installed")
+def test_the_svg_draws_a_second_line_with_a_legend():
+    svg = _chart("backlogChartSvg(%s, I18N.de)" % json.dumps(DAILY_UNREAD))
+    assert svg.count('class="bl-line-unread"') == 1
+    # Three total dots, two unread dots, two hidden highlights.
+    assert svg.count("<circle") == 3 + 2 + 2
+    assert "ungelesen" in svg and "Bestand" in svg
+    # Without any unread value: no second line, no legend.
+    plain = _chart("backlogChartSvg(%s, I18N.de)" % json.dumps(DAILY))
+    assert "bl-line-unread" not in plain and "bl-legend" not in plain
+
+
+@pytest.mark.skipif(not node_available(), reason="node not installed")
+def test_the_readout_names_the_unread_count_when_there_is_one():
+    assert _chart("backlogReadoutText({day: '2026-09-02', count: 410, unread: 300}, I18N.de)") \
+        == "02.09.: 410 \u00b7 ungelesen 300"
+    assert _chart("backlogReadoutText({day: '2026-09-01', count: 400, unread: null}, I18N.de)") \
+        == "01.09.: 400"
+
+
 # ── export.py: record first, then read the series back ───────────────────────
 
 export_stats = pytest.importorskip("export_stats")
@@ -433,3 +467,14 @@ def test_toggling_read_redraws_an_open_month_chart():
     # The grey "read" segment appears only after the toggle; the legend
     # swatch uses a style attribute, so only bar rects carry fill="...".
     assert out == [0, 1]
+
+
+def test_the_unread_count_is_recorded_and_reaches_the_chart(stats_file):
+    export.record_backlog("me@example.com", 30, True, None,
+                          personal_count=412, total_count=4800, now=NOW - timedelta(days=8))
+    out = export.record_backlog("me@example.com", 30, True, None,
+                                personal_count=389, total_count=5000,
+                                unread_count=300, now=NOW)
+    assert export_stats.load(stats_file)[-1]["unread_count"] == 300
+    # The older record predates the field and stays a pair.
+    assert out["daily"] == [["2026-09-12", 412], ["2026-09-20", 389, 300]]
