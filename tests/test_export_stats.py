@@ -165,19 +165,30 @@ def test_daily_keeps_the_last_count_of_each_day():
     ]
     # No run on the 19th: no point, not an invented one.
     assert export_stats.daily(entries, NOW) == [
-        ["2026-09-18", 395], ["2026-09-20", 389],
+        ["2026-09-18", 395, None, None], ["2026-09-20", 389, None, None],
     ]
+
+
+def test_daily_carries_unread_and_archive_size_from_the_same_record():
+    entries = [
+        {"ts": "2026-09-18T08:00:00+00:00", **FP, "personal_count": 400,
+         "total_count": 900, "unread_count": 310},
+        {"ts": "2026-09-18T20:00:00+00:00", **FP, "personal_count": 395,
+         "total_count": 905},
+    ]
+    # The day's last record wins as a whole: it has no unread value.
+    assert export_stats.daily(entries, NOW) == [["2026-09-18", 395, None, 905]]
 
 
 def test_daily_reaches_back_ninety_days_and_never_past_now():
     entries = [_entry(95, 200), _entry(89, 300), _entry(0, 389),
                {"ts": (NOW + timedelta(hours=1)).isoformat(), **FP, "personal_count": 1}]
     days = export_stats.daily(entries, NOW)
-    assert [c for _, c in days] == [300, 389]
+    assert [d[1] for d in days] == [300, 389]
 
 
 def test_daily_skips_unreadable_records():
     entries = [{"ts": "irgendwann", **FP, "personal_count": 999},
                {"ts": NOW.isoformat(), **FP, "personal_count": "viele"},
                _entry(0, 389)]
-    assert export_stats.daily(entries, NOW) == [["2026-09-20", 389]]
+    assert [d[:2] for d in export_stats.daily(entries, NOW)] == [["2026-09-20", 389]]

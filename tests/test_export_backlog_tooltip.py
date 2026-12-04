@@ -266,37 +266,41 @@ def test_opening_the_panel_draws_the_chart():
     assert out.count("<circle") == len(DAILY) + 1
 
 
-DAILY_UNREAD = [["2026-09-01", 400], ["2026-09-02", 410, 300], ["2026-09-05", 380, 250]]
+DAILY_UNREAD = [["2026-09-01", 400, None, 900], ["2026-09-02", 410, 300, 910],
+                ["2026-09-05", 380, 250, 950]]
 
 
 @pytest.mark.skipif(not node_available(), reason="node not installed")
-def test_the_unread_line_shares_the_scale_and_starts_where_the_data_does():
+def test_all_lines_share_one_scale_and_start_where_their_data_does():
     g = _chart("backlogChartPoints(%s)" % json.dumps(DAILY_UNREAD))
-    # The scale covers both lines.
-    assert (g["lo"], g["hi"]) == (250, 410)
-    assert g["hasUnread"] is True
+    assert (g["lo"], g["hi"]) == (250, 950)
+    assert g["present"] == {"unread": True, "total": True}
     pts = g["points"]
     assert pts[0]["unread"] is None and pts[0]["uy"] is None
     assert pts[1]["unread"] == 300 and pts[1]["uy"] > pts[1]["y"]
+    # The whole archive sits above the personal backlog.
+    assert pts[0]["ty"] < pts[0]["y"]
 
 
 @pytest.mark.skipif(not node_available(), reason="node not installed")
-def test_the_svg_draws_a_second_line_with_a_legend():
+def test_the_svg_draws_three_lines_with_a_legend():
     svg = _chart("backlogChartSvg(%s, I18N.de)" % json.dumps(DAILY_UNREAD))
+    assert svg.count('class="bl-line-count"') == 1
     assert svg.count('class="bl-line-unread"') == 1
-    # Three total dots, two unread dots, two hidden highlights.
-    assert svg.count("<circle") == 3 + 2 + 2
-    assert "ungelesen" in svg and "Bestand" in svg
-    # Without any unread value: no second line, no legend.
+    assert svg.count('class="bl-line-total"') == 1
+    # 3 backlog + 2 unread + 3 archive dots, one hidden highlight per line.
+    assert svg.count("<circle") == 3 + 2 + 3 + 3
+    assert "ungelesen" in svg and "Bestand" in svg and "alle" in svg
+    # Pairs only: one line, no legend.
     plain = _chart("backlogChartSvg(%s, I18N.de)" % json.dumps(DAILY))
     assert "bl-line-unread" not in plain and "bl-legend" not in plain
 
 
 @pytest.mark.skipif(not node_available(), reason="node not installed")
-def test_the_readout_names_the_unread_count_when_there_is_one():
-    assert _chart("backlogReadoutText({day: '2026-09-02', count: 410, unread: 300}, I18N.de)") \
-        == "02.09.: 410 \u00b7 ungelesen 300"
-    assert _chart("backlogReadoutText({day: '2026-09-01', count: 400, unread: null}, I18N.de)") \
+def test_the_readout_names_every_value_the_day_has():
+    assert _chart("backlogReadoutText({day: '2026-09-02', count: 410, unread: 300, total: 910}, I18N.de)") \
+        == "02.09.: 410 \u00b7 ungelesen 300 \u00b7 alle 910"
+    assert _chart("backlogReadoutText({day: '2026-09-01', count: 400, unread: null, total: null}, I18N.de)") \
         == "01.09.: 400"
 
 
@@ -319,7 +323,7 @@ def test_the_first_run_records_itself_and_reports_only_today(stats_file):
     out = export.record_backlog("me@example.com", 30, True, None,
                                 personal_count=389, total_count=5000, now=NOW)
     assert out == {"now": 389, "d7": None, "d30": None, "d90": None,
-                   "daily": [["2026-09-20", 389]]}
+                   "daily": [["2026-09-20", 389, None, 5000]]}
     assert len(export_stats.load(stats_file)) == 1
 
 
@@ -329,7 +333,7 @@ def test_a_later_run_sees_the_earlier_one(stats_file):
     out = export.record_backlog("me@example.com", 30, True, None,
                                 personal_count=389, total_count=5000, now=NOW)
     assert out["now"] == 389 and out["d7"] == 412
-    assert out["daily"] == [["2026-09-12", 412], ["2026-09-20", 389]]
+    assert out["daily"] == [["2026-09-12", 412, None, 4800], ["2026-09-20", 389, None, 5000]]
 
 
 def test_changing_read_days_starts_a_new_series_instead_of_bending_the_old(stats_file):
@@ -340,7 +344,7 @@ def test_changing_read_days_starts_a_new_series_instead_of_bending_the_old(stats
     out = export.record_backlog("me@example.com", 7, True, None,
                                 personal_count=120, total_count=5000, now=NOW)
     assert out == {"now": 120, "d7": None, "d30": None, "d90": None,
-                   "daily": [["2026-09-20", 120]]}
+                   "daily": [["2026-09-20", 120, None, 5000]]}
     # ... and the old series is still there, untouched, for the day the old
     # setting comes back.
     assert len(export_stats.load(stats_file)) == 2
@@ -476,5 +480,5 @@ def test_the_unread_count_is_recorded_and_reaches_the_chart(stats_file):
                                 personal_count=389, total_count=5000,
                                 unread_count=300, now=NOW)
     assert export_stats.load(stats_file)[-1]["unread_count"] == 300
-    # The older record predates the field and stays a pair.
-    assert out["daily"] == [["2026-09-12", 412], ["2026-09-20", 389, 300]]
+    # The older record predates the field: no unread value for that day.
+    assert out["daily"] == [["2026-09-12", 412, None, 4800], ["2026-09-20", 389, 300, 5000]]

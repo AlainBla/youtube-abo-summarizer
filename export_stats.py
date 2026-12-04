@@ -157,19 +157,25 @@ def backlog(entries: list[dict], now: datetime, windows=BACKLOG_WINDOWS) -> dict
     return result
 
 
+def _int_or_none(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def daily(entries: list[dict], now: datetime, days: int = DAILY_DAYS) -> list[list]:
-    """One datapoint per UTC day for the panel's chart: ``[["2026-09-24", 2559, 2100], ...]``.
+    """One datapoint per UTC day for the panel's chart: ``[[day, personal, unread, total], ...]``.
 
-    A day's value is the last count recorded on it, the same at-or-before rule
-    as _count_at(): the backlog at the end of that day. Oldest first, today
-    included, nothing after `now`. A day without a run has no entry at all --
-    the chart spaces points by date, so a gap stays visible as a gap instead
-    of being filled with an invented number.
+    E.g. ``["2026-09-24", 2559, 2100, 6112]``. A day's values come from the
+    last record of that day, the same at-or-before rule as _count_at(): the
+    backlog at the end of that day. Oldest first, today included, nothing
+    after `now`. A day without a run has no entry at all -- the chart spaces
+    points by date, so a gap stays visible as a gap instead of being filled
+    with an invented number.
 
-    The third element is that same record's ``unread_count`` (the chart's
-    second line) and is present only when the record carries one: records
-    written before the field existed yield a plain ``[day, count]`` pair, and
-    the unread line then starts later rather than at an invented value.
+    ``unread`` (the record's ``unread_count``) and ``total`` (its
+    ``total_count``, the whole archive) are the chart's second and third
+    line. Either is None when the record lacks it -- records written before
+    ``unread_count`` existed and were not backfilled -- and the line then
+    breaks there rather than bridging with an invented value.
     """
     first_day = (now - timedelta(days=days - 1)).astimezone(timezone.utc).date()
     by_day = {}
@@ -180,9 +186,9 @@ def daily(entries: list[dict], now: datetime, days: int = DAILY_DAYS) -> list[li
             continue
         day = ts.astimezone(timezone.utc).date()
         if day >= first_day:
-            point = [day.isoformat(), count]
-            unread = entry.get("unread_count")
-            if isinstance(unread, int) and not isinstance(unread, bool):
-                point.append(unread)
-            by_day[day.isoformat()] = point
+            by_day[day.isoformat()] = [
+                day.isoformat(), count,
+                _int_or_none(entry.get("unread_count")),
+                _int_or_none(entry.get("total_count")),
+            ]
     return [point for _, point in sorted(by_day.items())]

@@ -819,6 +819,7 @@ const I18N = {
     backlogChartLabel: function (n) { return 'Bestand pro Tag, ' + n + (n === 1 ? ' Tag' : ' Tage'); },
     backlogLegendTotal: 'Bestand',
     backlogLegendUnread: 'ungelesen',
+    backlogLegendAll: 'alle',
     backlogDay: function (iso) { return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.'; },
     monthsChartLabel: 'Videos pro Erscheinungsmonat',
     monthNames: ['Jan','Feb','M\u00e4r','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'],
@@ -944,6 +945,7 @@ const I18N = {
     backlogChartLabel: function (n) { return 'Backlog per day, ' + n + (n === 1 ? ' day' : ' days'); },
     backlogLegendTotal: 'Backlog',
     backlogLegendUnread: 'unread',
+    backlogLegendAll: 'all',
     backlogDay: function (iso) {
       var m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
       return m[parseInt(iso.slice(5, 7), 10) - 1] + ' ' + parseInt(iso.slice(8, 10), 10);
@@ -2265,7 +2267,7 @@ function backlogTooltipText(b, s) {
 }
 
 // ── Backlog chart: one point per day ────────────────────────────────────────
-var BL_W = 320, BL_H = 110;
+var BL_W = 320, BL_H = 150;
 var BL_PAD = {left: 42, right: 8, top: 8, bottom: 20};
 
 function backlogDayNumber(iso) {
@@ -2274,19 +2276,28 @@ function backlogDayNumber(iso) {
   return Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
 }
 
-var BL_TOTAL = '#6ea8fe', BL_UNREAD = '#f0883e';
+// The chart's lines: the personal backlog, the unread part of it, and the
+// whole archive. `idx` is the position in a BACKLOG.daily entry; `y` the key
+// of the point's screen coordinate. The backlog itself is always present;
+// the other two only from the day the record carries them.
+var BL_LINES = [
+  {key: 'count',  idx: 1, y: 'y',  color: '#6ea8fe', label: 'backlogLegendTotal'},
+  {key: 'unread', idx: 2, y: 'uy', color: '#f0883e', label: 'backlogLegendUnread'},
+  {key: 'total',  idx: 3, y: 'ty', color: '#a0a0a0', label: 'backlogLegendAll'}
+];
+var BL_EXTRA = BL_LINES.slice(1);
 
 function backlogChartPoints(daily) {
   // Pure geometry, so the placement is testable without a DOM. Fewer than
-  // two days is not a trend -- no chart at all. A day may carry a third
-  // value, the unread count (the second line); days recorded before that
-  // existed have none, and their `unread` stays null.
+  // two days is not a trend -- no chart at all. A day may carry the unread
+  // count and the archive size as third and fourth value; where it does not
+  // (null or absent), that point's value and coordinate stay null.
   if (!Array.isArray(daily) || daily.length < 2) return null;
+  var num = function (v) { return typeof v === 'number' ? v : null; };
   var days = daily.map(function (d) { return backlogDayNumber(d[0]); });
   var values = [];
   daily.forEach(function (d) {
-    values.push(d[1]);
-    if (typeof d[2] === 'number') values.push(d[2]);
+    BL_LINES.forEach(function (l) { if (num(d[l.idx]) !== null) values.push(d[l.idx]); });
   });
   var d0 = days[0], d1 = days[days.length - 1];
   var lo = Math.min.apply(null, values), hi = Math.max.apply(null, values);
@@ -2296,17 +2307,21 @@ function backlogChartPoints(daily) {
   var ph = BL_H - BL_PAD.top - BL_PAD.bottom;
   var span = Math.max(1, d1 - d0);
   var yOf = function (c) { return BL_PAD.top + (hi - c) / (hi - lo) * ph; };
+  var present = {};
+  BL_EXTRA.forEach(function (l) {
+    present[l.key] = daily.some(function (d) { return num(d[l.idx]) !== null; });
+  });
   return {
-    lo: realLo, hi: realHi, yOf: yOf,
-    hasUnread: daily.some(function (d) { return typeof d[2] === 'number'; }),
+    lo: realLo, hi: realHi, yOf: yOf, present: present,
+    hasUnread: present.unread,
     points: daily.map(function (d, i) {
-      var unread = typeof d[2] === 'number' ? d[2] : null;
-      return {
-        day: d[0], count: d[1], unread: unread,
-        x: BL_PAD.left + (days[i] - d0) / span * pw,
-        y: yOf(d[1]),
-        uy: unread === null ? null : yOf(unread)
-      };
+      var p = {day: d[0], x: BL_PAD.left + (days[i] - d0) / span * pw};
+      BL_LINES.forEach(function (l) {
+        var v = num(d[l.idx]);
+        p[l.key] = v;
+        p[l.y] = v === null ? null : yOf(v);
+      });
+      return p;
     })
   };
 }
@@ -2319,12 +2334,13 @@ function backlogChartSvg(daily, s) {
   var spacing = (BL_W - BL_PAD.left - BL_PAD.right) / Math.max(1, n - 1);
   var r = Math.max(1.5, Math.min(3.5, spacing * 0.35));
   var baseY = BL_H - BL_PAD.bottom;
+  var shown = BL_LINES.filter(function (l) { return l.key === 'count' || g.present[l.key]; });
   var out = [];
   out.push('<div class="bl-readout"></div>');
-  if (g.hasUnread) {
-    out.push('<div class="bl-legend"><span style="color:' + BL_TOTAL + '">\u25cf</span> ' +
-             escHtml(s.backlogLegendTotal) + ' <span style="color:' + BL_UNREAD +
-             '">\u25cf</span> ' + escHtml(s.backlogLegendUnread) + '</div>');
+  if (shown.length > 1) {
+    out.push('<div class="bl-legend">' + shown.map(function (l) {
+      return '<span style="color:' + l.color + '">\u25cf</span> ' + escHtml(s[l.label]);
+    }).join(' ') + '</div>');
   }
   out.push('<svg viewBox="0 0 ' + BL_W + ' ' + BL_H + '" role="img" aria-label="' +
            escHtml(s.backlogChartLabel(n)) + '">');
@@ -2344,36 +2360,31 @@ function backlogChartSvg(daily, s) {
            escHtml(s.backlogDay(pts[n - 1].day)) + '</text>');
   out.push('<line class="bl-guide" x1="0" x2="0" y1="' + BL_PAD.top + '" y2="' + baseY +
            '" stroke="#555" stroke-width="1" visibility="hidden"/>');
-  function line(list, yKey, color, cls) {
-    out.push('<polyline class="' + cls + '" fill="none" stroke="' + color +
-             '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
-             list.map(function (p) { return r1(p.x) + ',' + r1(p[yKey]); }).join(' ') + '"/>');
-  }
-  function dots(list, yKey, color) {
-    list.forEach(function (p) {
-      out.push('<circle cx="' + r1(p.x) + '" cy="' + r1(p[yKey]) + '" r="' + r1(r) +
-               '" fill="' + color + '" stroke="#1a1a1a" stroke-width="1"/>');
+  // Each line runs only over days that carry its value. A day without it
+  // breaks the line rather than bridging with an invented number. The
+  // backlog is drawn last, so it stays on top where lines cross.
+  shown.slice().reverse().forEach(function (l) {
+    var run = [];
+    pts.concat([null]).forEach(function (p) {
+      if (p && p[l.key] !== null) { run.push(p); return; }
+      if (run.length > 1) {
+        out.push('<polyline class="bl-line-' + l.key + '" fill="none" stroke="' + l.color +
+                 '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
+                 run.map(function (q) { return r1(q.x) + ',' + r1(q[l.y]); }).join(' ') + '"/>');
+      }
+      run = [];
     });
-  }
-  line(pts, 'y', BL_TOTAL, 'bl-line');
-  dots(pts, 'y', BL_TOTAL);
-  // The unread line runs only over days that carry the value. A day without
-  // it (recorded before the field existed) breaks the line rather than
-  // being bridged with an invented number.
-  var run = [];
-  var unreadPts = pts.filter(function (p) { return p.unread !== null; });
-  pts.concat([null]).forEach(function (p) {
-    if (p && p.unread !== null) { run.push(p); return; }
-    if (run.length > 1) line(run, 'uy', BL_UNREAD, 'bl-line-unread');
-    run = [];
+    pts.forEach(function (p) {
+      if (p[l.key] === null) return;
+      out.push('<circle cx="' + r1(p.x) + '" cy="' + r1(p[l.y]) + '" r="' + r1(r) +
+               '" fill="' + l.color + '" stroke="#1a1a1a" stroke-width="1"/>');
+    });
   });
-  dots(unreadPts, 'uy', BL_UNREAD);
-  out.push('<circle class="bl-hi" r="' + r1(r + 1.5) + '" fill="' + BL_TOTAL + '" stroke="#1a1a1a"' +
-           ' stroke-width="2" visibility="hidden"/>');
-  if (g.hasUnread) {
-    out.push('<circle class="bl-hi-unread" r="' + r1(r + 1.5) + '" fill="' + BL_UNREAD +
-             '" stroke="#1a1a1a" stroke-width="2" visibility="hidden"/>');
-  }
+  shown.forEach(function (l) {
+    out.push('<circle class="bl-hi bl-hi-' + l.key + '" data-line="' + l.key + '" r="' +
+             r1(r + 1.5) + '" fill="' + l.color + '" stroke="#1a1a1a" stroke-width="2"' +
+             ' visibility="hidden"/>');
+  });
   // One transparent hit area over the whole plot: the nearest day wins, so
   // a point three pixels wide is still easy to land on with a finger.
   out.push('<rect class="bl-hit" x="' + BL_PAD.left + '" y="0" width="' +
@@ -2386,6 +2397,7 @@ function backlogReadoutText(p, s) {
   if (!p) return '';
   var text = s.backlogDay(p.day) + ': ' + p.count;
   if (typeof p.unread === 'number') text += ' \u00b7 ' + s.backlogLegendUnread + ' ' + p.unread;
+  if (typeof p.total === 'number') text += ' \u00b7 ' + s.backlogLegendAll + ' ' + p.total;
   return text;
 }
 
@@ -2398,23 +2410,23 @@ function renderBacklogChart() {
   if (!g || !box.querySelector) return;
   var svg = box.querySelector('svg');
   var readout = box.querySelector('.bl-readout');
-  var hi = box.querySelector('.bl-hi');
-  var hiUnread = box.querySelector('.bl-hi-unread');
+  var his = box.querySelectorAll('.bl-hi');
   var guide = box.querySelector('.bl-guide');
-  if (!svg || !readout || !hi || !guide) return;
+  if (!svg || !readout || !his.length || !guide) return;
+  var yKey = {};
+  BL_LINES.forEach(function (l) { yKey[l.key] = l.y; });
   var last = g.points[g.points.length - 1];
   function show(p, active) {
     readout.textContent = backlogReadoutText(p, s);
-    hi.setAttribute('cx', p.x); hi.setAttribute('cy', p.y);
-    hi.setAttribute('visibility', 'visible');
-    if (hiUnread) {
-      if (p.uy === null) {
-        hiUnread.setAttribute('visibility', 'hidden');
-      } else {
-        hiUnread.setAttribute('cx', p.x); hiUnread.setAttribute('cy', p.uy);
-        hiUnread.setAttribute('visibility', 'visible');
+    Array.prototype.forEach.call(his, function (hi) {
+      var y = p[yKey[hi.getAttribute('data-line')]];
+      if (y === null || y === undefined) {
+        hi.setAttribute('visibility', 'hidden');
+        return;
       }
-    }
+      hi.setAttribute('cx', p.x); hi.setAttribute('cy', y);
+      hi.setAttribute('visibility', 'visible');
+    });
     guide.setAttribute('x1', p.x); guide.setAttribute('x2', p.x);
     guide.setAttribute('visibility', active ? 'visible' : 'hidden');
   }
