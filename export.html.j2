@@ -144,6 +144,7 @@
       cursor: pointer;
     }
     .reset-btn:hover { color: #fff; border-color: #555; }
+    .random-btn.is-active { color: #fff; border-color: #6a5acd; background: #2a2540; }
     .controls-bar input[type="date"] {
       background: #1a1a1a;
       border: 1px solid #2a2a2a;
@@ -394,6 +395,7 @@
     }
     .pagination button:hover:not(:disabled) { border-color: #555; color: #fff; }
     .pagination button:disabled { color: #444; cursor: default; }
+    .pagination button.top-btn { margin-left: 0.8rem; }
     .pagination button.active { background: #2a2a2a; border-color: #666; color: #fff; font-weight: 600; }
     .pagination .page-ellipsis { color: #555; padding: 0 0.2rem; font-size: 0.9rem; line-height: 2rem; }
     .pagination .page-jump { display: flex; align-items: center; gap: 0.4rem; margin-left: 0.6rem; }
@@ -699,6 +701,7 @@
       <option value="title">Titel A&ndash;Z</option>
     </select>
   </div>
+  <button type="button" class="reset-btn random-btn" id="random-pick" onclick="rollRandom()">Zuf&auml;llig</button>
   <button type="button" class="reset-btn" id="reset-filters" onclick="resetFilters()">Zur&uuml;cksetzen</button>
   <span class="results-count" id="results-count"></span>
   <span class="results-count" id="key-hint" style="color:#444">j/k &mdash; vor/zur&uuml;ck</span>
@@ -846,6 +849,11 @@ const I18N = {
     labelSort: 'Sortierung',
     resetFilters: 'Zur\u00fccksetzen',
     resetFiltersTitle: 'Alle Filter, Suche und Sortierung zur\u00fccksetzen',
+    randomPick: 'Zuf\u00e4llig',
+    randomPickTitle: 'Zuf\u00e4llige ungelesene Videos aus der aktuellen Auswahl auf einer Seite zeigen (erneut klicken: neu w\u00fcrfeln)',
+    randomActive: 'Zufallsauswahl',
+    scrollTop: '\u2191 Nach oben',
+    scrollTopTitle: 'Zum Seitenanfang',
     homeTitle: 'Neu laden, ohne Filter',
     unreadOnly: 'Nur ungelesen',
     readOnly: 'Nur gelesen',
@@ -975,6 +983,11 @@ const I18N = {
     labelSort: 'Sort',
     resetFilters: 'Reset',
     resetFiltersTitle: 'Clear all filters, search and sort',
+    randomPick: 'Random',
+    randomPickTitle: 'Show random unread videos from the current selection on one page (click again to reshuffle)',
+    randomActive: 'Random pick',
+    scrollTop: '\u2191 Back to top',
+    scrollTopTitle: 'Back to the top of the page',
     homeTitle: 'Reload without filters',
     unreadOnly: 'Unread only',
     readOnly: 'Read only',
@@ -2758,6 +2771,9 @@ function applyLang(lang) {
   var resetBtn = document.getElementById('reset-filters');
   resetBtn.textContent = s.resetFilters;
   resetBtn.title = s.resetFiltersTitle;
+  var randomBtn = document.getElementById('random-pick');
+  randomBtn.textContent = s.randomPick;
+  randomBtn.title = s.randomPickTitle;
   document.getElementById('page-title').title = s.homeTitle;
 
   {% if sync_url %}
@@ -2875,6 +2891,7 @@ function populateTagFilter() {
 function setTagFilter(tag) {
   var sel = document.getElementById('tag-filter');
   sel.value = (sel.value === tag) ? '' : tag;
+  endRandom();
   applyFiltersAndSort();
 }
 
@@ -2895,6 +2912,7 @@ function setChannelFilter(channelId) {
   var sel = document.getElementById('channel-filter');
   ensureChannelOption(sel, channelId);
   sel.value = (sel.value === channelId) ? '' : channelId;
+  endRandom();
   applyFiltersAndSort();
 }
 
@@ -2998,6 +3016,7 @@ function restoreFiltersFromUrl() {
 // that follows writes the now bare URL through writeFiltersToUrl().
 function resetFilters() {
   clearTimeout(debounceTimer);
+  endRandom();
   ['search', 'channel-filter', 'tag-filter', 'read-filter', 'bookmark-filter',
    'date-filter', 'date-to', 'length-filter'].forEach(function (id) {
     document.getElementById(id).value = '';
@@ -3182,6 +3201,47 @@ function getSearchText(v) {
   return v.search_text;
 }
 
+// ── Random pick ──────────────────────────────────────────────────────────────
+// The "Zufällig" button draws up to PAGE_SIZE unread videos out of what the
+// current filters select and shows them on one page, in the drawn order. The
+// draw is kept (randomIds) so a sync merge or a read toggle re-renders the same
+// pick instead of drawing again; a marked-read card simply stays, dimmed, as it
+// would on any page. Pressing the button again draws anew. Any change to a
+// filter control, a channel/tag click and the reset button end it. Not part of
+// the URL: a reload shows the ordinary view.
+var randomIds = null;
+var randomRollPending = false;
+
+// Pure: up to n entries of list in random order (partial Fisher-Yates).
+function pickRandom(list, n, rand) {
+  var a = list.slice();
+  var k = Math.min(n, a.length);
+  for (var i = 0; i < k; i++) {
+    var j = i + Math.floor(rand() * (a.length - i));
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a.slice(0, k);
+}
+
+function setRandomButton() {
+  var btn = document.getElementById('random-pick');
+  if (btn) btn.classList.toggle('is-active', randomIds !== null || randomRollPending);
+}
+
+function rollRandom() {
+  randomIds = null;
+  randomRollPending = true;
+  setRandomButton();
+  applyFiltersAndSort(1);
+}
+
+function endRandom() {
+  if (randomIds === null && !randomRollPending) return;
+  randomIds = null;
+  randomRollPending = false;
+  setRandomButton();
+}
+
 function applyFiltersAndSort(page) {
   // Every filter/sort/search/lang control wires its listener at script-parse
   // time, long before bootstrap() decodes the index -- an interaction during
@@ -3267,6 +3327,21 @@ function applyFiltersAndSort(page) {
         return b.published_at.localeCompare(a.published_at);
     }
   });
+
+  if (randomRollPending) {
+    randomRollPending = false;
+    randomIds = pickRandom(
+      filtered.filter(function (v) { return !readSet.has(v.video_id); }),
+      PAGE_SIZE, Math.random
+    ).map(function (v) { return v.video_id; });
+    setRandomButton();
+  }
+  if (randomIds) {
+    var byId = {};
+    filtered.forEach(function (v) { byId[v.video_id] = v; });
+    filtered = randomIds.map(function (id) { return byId[id]; }).filter(Boolean);
+    page = 1;
+  }
 
   renderPage(typeof page === 'number' ? page : 1);
 }
@@ -3357,7 +3432,8 @@ function renderPage(page, skipScroll) {
   // runtime at all there rather than a "00:00:00" that reads as a fact.
   var totalSecs = totalDurationSeconds(filtered);
   document.getElementById('results-count').textContent =
-    s.results(total, totalSecs ? formatTotalDuration(totalSecs) : '');
+    s.results(total, totalSecs ? formatTotalDuration(totalSecs) : '')
+    + (randomIds && !singleVideoId ? ' \u00b7 ' + s.randomActive : '');
 
   writeFiltersToUrl();
 
@@ -3367,7 +3443,9 @@ function renderPage(page, skipScroll) {
   }
 
   var pag = document.getElementById('pagination');
-  if (pages <= 1) { pag.innerHTML = ''; return; }
+  var topBtn = '<button type="button" class="top-btn" onclick="scrollToTop()" title="'
+    + escHtml(s.scrollTopTitle) + '">' + escHtml(s.scrollTop) + '</button>';
+  if (pages <= 1) { pag.innerHTML = total ? topBtn : ''; return; }
 
   var html = '';
   var prevDisabled = currentPage <= 1 ? ' disabled' : '';
@@ -3409,7 +3487,12 @@ function renderPage(page, skipScroll) {
       + '</span>';
   }
 
-  pag.innerHTML = html;
+  pag.innerHTML = html + topBtn;
+}
+
+function scrollToTop() {
+  try { window.scrollTo({top: 0, behavior: 'smooth'}); }
+  catch (e) { window.scrollTo(0, 0); }
 }
 
 function toggleSummary(btn) {
@@ -3470,6 +3553,13 @@ document.addEventListener('keydown', function(e) {
 
 // The title's own href, for a middle click or "open in new tab": the bare page.
 document.getElementById('page-title').href = location.pathname;
+
+// Capture phase on the bar: runs before each control's own listener renders.
+(function () {
+  var bar = document.querySelector('.controls-bar');
+  bar.addEventListener('change', endRandom, true);
+  bar.addEventListener('input', endRandom, true);
+})();
 
 document.getElementById('search').addEventListener('input', function() {
   clearTimeout(debounceTimer);
