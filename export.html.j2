@@ -472,6 +472,27 @@
     }
     .sync-bar button:hover { background: #333; }
     .sync-user-email { color: #aaa; font-size: 0.85rem; }
+    /* Clear button inside text inputs: shown only while the field holds text
+       (:placeholder-shown, so a value set from script hides/shows it too). */
+    .clearable { position: relative; display: inline-flex; align-items: center; }
+    .controls-bar .clearable-search { flex: 1; min-width: 200px; }
+    .controls-bar .clearable-search input { width: 100%; }
+    .controls-bar .clearable input,
+    .sync-bar .clearable input { padding-right: 1.8rem; }
+    .clearable .clear-btn {
+      position: absolute;
+      right: 0.3rem;
+      background: none;
+      border: none;
+      color: #777;
+      font-size: 1.1rem;
+      line-height: 1;
+      padding: 0 0.25rem;
+      cursor: pointer;
+    }
+    .clearable .clear-btn:hover { color: #ddd; background: none; }
+    .clearable input:placeholder-shown + .clear-btn { display: none; }
+    #search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
     .sync-status { color: #555; font-size: 0.8rem; margin-left: auto; }
     /* Logged out: the whole user section turns light red, so a page that is
        not syncing says so at a glance. */
@@ -620,11 +641,11 @@
 {% if sync_url %}
 <div class="sync-bar logged-out" id="sync-bar">
   <div id="sync-login">
-    <input type="email" id="sync-email" placeholder="E-Mail für Sync" autocomplete="email">
+    <span class="clearable"><input type="email" id="sync-email" placeholder="E-Mail für Sync" autocomplete="email"><button type="button" class="clear-btn" onclick="clearInputField(this)" title="Eingabe löschen" aria-label="Eingabe löschen">&times;</button></span>
     <button id="sync-send-btn" onclick="syncRequestLink()">Link senden</button>
     <button id="sync-passkey-btn" onclick="syncPasskeyLogin()">Passkey</button>
     <span id="sync-code-row" style="display:none">
-      <input type="text" id="sync-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Code aus der Mail" onkeydown="if (event.key === 'Enter') syncVerifyCode()">
+      <span class="clearable"><input type="text" id="sync-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Code aus der Mail" onkeydown="if (event.key === 'Enter') syncVerifyCode()"><button type="button" class="clear-btn" onclick="clearInputField(this)" title="Eingabe löschen" aria-label="Eingabe löschen">&times;</button></span>
       <button id="sync-code-btn" onclick="syncVerifyCode()">Anmelden</button>
     </span>
   </div>
@@ -634,7 +655,7 @@
     <button id="sync-logout-btn" onclick="doLogout()">Abmelden</button>
   </div>
   <div id="sync-ingest" style="display:none" data-ingest-id="" data-ingest-result="">
-    <input type="text" id="ingest-input" placeholder="YouTube URL oder Video-ID" autocomplete="off">
+    <span class="clearable"><input type="text" id="ingest-input" placeholder="YouTube URL oder Video-ID" autocomplete="off"><button type="button" class="clear-btn" onclick="clearInputField(this)" title="Eingabe löschen" aria-label="Eingabe löschen">&times;</button></span>
     <button id="ingest-btn" onclick="doIngest()">Hinzufügen</button>
     <button id="ingest-wait-btn" style="display:none" onclick="startIngestWait()">Auf Zusammenfassung warten</button>
     <button id="ingest-wait-cancel" style="display:none" onclick="cancelIngestWait()">Abbrechen</button>
@@ -644,7 +665,7 @@
 {% endif %}
 
 <div class="controls-bar">
-  <input type="search" id="search" placeholder="Suchen&hellip;" autocomplete="off">
+  <span class="clearable clearable-search"><input type="search" id="search" placeholder="Suchen&hellip;" autocomplete="off"><button type="button" class="clear-btn" onclick="clearInputField(this)" title="Eingabe löschen" aria-label="Eingabe löschen">&times;</button></span>
   <div class="control-group">
     <label class="ctrl-label" for="date-filter" id="label-date">Von</label>
     <input type="date" id="date-filter" autocomplete="off">
@@ -928,6 +949,7 @@ const I18N = {
     updateReload: 'Neu laden',
     updateDismiss: 'Hinweis schließen',
     shareBtn: 'Link kopieren',
+    clearInput: 'Eingabe löschen',
     retryBtn: 'Erneut versuchen',
     retryQueued: 'Eingereiht',
     shareCopied: 'Kopiert',
@@ -1061,6 +1083,7 @@ const I18N = {
     updateReload: 'Reload',
     updateDismiss: 'Dismiss',
     shareBtn: 'Copy link',
+    clearInput: 'Clear input',
     retryBtn: 'Try again',
     retryQueued: 'Queued',
     shareCopied: 'Copied',
@@ -2715,6 +2738,10 @@ function applyLang(lang) {
     TOTAL_DURATION ? ' \u00b7 ' + TOTAL_DURATION : '';
   setBacklogTooltip(lang);
   document.getElementById('search').placeholder = s.searchPlaceholder;
+  document.querySelectorAll('.clear-btn').forEach(function (b) {
+    b.title = s.clearInput;
+    b.setAttribute('aria-label', s.clearInput);
+  });
   document.getElementById('key-hint').textContent = s.keyHint;
   document.getElementById('lang-select').value = lang;
   var fullLink = document.getElementById('full-link');
@@ -3560,6 +3587,17 @@ document.getElementById('page-title').href = location.pathname;
   bar.addEventListener('change', endRandom, true);
   bar.addEventListener('input', endRandom, true);
 })();
+
+// The x inside a text field: empty it and fire 'input', so whatever listens
+// to typing (the search's debounced render, the random pick's endRandom)
+// treats it like the user deleting the text by hand.
+function clearInputField(btn) {
+  const input = btn.previousElementSibling;
+  if (!input || !input.value) return;
+  input.value = '';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
 
 document.getElementById('search').addEventListener('input', function() {
   clearTimeout(debounceTimer);
