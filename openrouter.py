@@ -311,10 +311,11 @@ def repair_summary_html(html: str, video_id: str | None = None) -> str:
 
 
 # The video part of a timestamp href: "watch?v=<whatever the model typed>&t=".
-# The value may hold spaces or a word ("WYei Iz47ZNU", "51UU-o que4v4") -- the
-# model copies the ID character by character and slips.
+# The value may hold spaces, a word or even an ampersand ("WYei Iz47ZNU",
+# "51UU-o que4v4", "LBknse-TiT&e") -- the model copies the ID character by
+# character and slips -- so it runs up to the first "&t=<digit>".
 _TS_HREF_VIDEO_RE = re.compile(
-    r'(href="https?://(?:www\.)?youtube\.com/watch\?v=)([^&"]*)((?:&|&amp;)t=)'
+    r'(href="https?://(?:www\.)?youtube\.com/watch\?v=)([^"]*?)((?:&|&amp;)t=)(?=\d)'
 )
 # A timestamp href with the seconds where the ID belongs and no t= at all:
 # "watch?v=120" (seen from qwen4). Real IDs are 11 characters, never this.

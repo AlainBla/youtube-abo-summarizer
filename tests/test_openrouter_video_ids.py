@@ -27,6 +27,11 @@ def test_id_with_spaces_and_words_is_replaced():
     assert repair_summary_html(html, VID) == f"<p>Satz {link(1260, '21:00')}</p>"
 
 
+def test_id_with_a_stray_ampersand_is_replaced():
+    html = f"<p>Satz {link(994, '16:34', vid='LBknse-TiT&e')}</p>"
+    assert repair_summary_html(html, VID) == f"<p>Satz {link(994, '16:34')}</p>"
+
+
 def test_seconds_in_place_of_the_id():
     html = '<p>Satz <a href="https://www.youtube.com/watch?v=120" class="ts-link">2:00</a></p>'
     assert repair_summary_html(html, VID) == f"<p>Satz {link(120, '2:00')}</p>"
