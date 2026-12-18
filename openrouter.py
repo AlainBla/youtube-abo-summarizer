@@ -4,7 +4,7 @@ import os
 import json
 import re
 import sys
-from openai import OpenAI
+from openai import APIError, OpenAI
 from dotenv import load_dotenv
 
 import renderer
@@ -19,6 +19,22 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # LLM_API_KEY  — omit (or leave empty) for backends that need no key.
 
 _summary_lang = os.environ.get("SUMMARY_LANG", "German")
+
+
+def reasoning_effort() -> str | None:
+    """LLM_REASONING_EFFORT, or None when unset.
+
+    Reasoning models such as mistralai/mistral-5-nano think until max_tokens
+    when nobody tells them otherwise: without the parameter the final pass came
+    back empty (finish_reason "length", all 16 384 tokens spent on reasoning).
+    The value goes to OpenRouter's `reasoning: {effort: ...}` unchanged.
+    """
+    return os.environ.get("LLM_REASONING_EFFORT", "").strip() or None
+
+
+def fallback_model() -> str | None:
+    """LLM_FALLBACK_MODEL: the model asked when the primary one fails, or None."""
+    return os.environ.get("LLM_FALLBACK_MODEL", "").strip() or None
 
 SYSTEM_PROMPT = f"""You are an assistant that summarizes YouTube videos based on their transcripts.
 Always write the summary in {_summary_lang}, regardless of the transcript language.
@@ -497,6 +513,13 @@ def _format_duration(seconds: int) -> str:
 _CONTEXT_LIMIT = 131_072   # model's hard context-window limit (tokens)
 _MAX_OUTPUT    = 16_384    # max_tokens we request for the final summary
 _CHUNK_OUTPUT  = 2_048     # max_tokens per intermediate chunk summary
+# Videos at least this long get twice the final-pass budget: a reasoning model
+# spends 4-5 k tokens thinking even at "low", and a long video's summary is
+# long by design (sections scale with length).
+_LONG_VIDEO_SECONDS = 2 * 3600
+# Added to the chunk budget when a reasoning effort is set; 2 048 tokens would
+# be spent on reasoning alone and every chunk would come back empty.
+_REASONING_RESERVE = 8_192
 _OVERHEAD      = 1_500     # tokens reserved for system prompt + message wrapper
 # Chars budget per chunk (4 chars ≈ 1 token; conservative).
 _CHUNK_MAX_CHARS = (_CONTEXT_LIMIT - _CHUNK_OUTPUT - _OVERHEAD) * 4  # ≈ 510 k
@@ -591,6 +614,7 @@ def _summarize_chunk(
     chunk_index: int,
     total_chunks: int,
     published_at: str | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     """Return a plain-text key-point summary of one transcript chunk."""
     user_msg = (
@@ -606,7 +630,8 @@ def _summarize_chunk(
             {"role": "system", "content": _CHUNK_SYSTEM_PROMPT},
             {"role": "user", "content": user_msg},
         ],
-        max_tokens=_CHUNK_OUTPUT,
+        max_tokens=_CHUNK_OUTPUT + (_REASONING_RESERVE if reasoning_effort else 0),
+        **_reasoning_kwargs(reasoning_effort),
     )
     choice = response.choices[0]
     if choice.message.content is None:
@@ -651,9 +676,52 @@ def _build_synthesis_message(
     return "".join(parts)
 
 
-def summarize_video(
+def _reasoning_kwargs(effort: str | None) -> dict:
+    """The request's reasoning parameter, or nothing at all when no effort is set."""
+    return {"extra_body": {"reasoning": {"effort": effort}}} if effort else {}
+
+
+def _output_budget(duration: int | None) -> int:
+    """Final-pass max_tokens: doubled from _LONG_VIDEO_SECONDS on."""
+    return _MAX_OUTPUT * 2 if duration and duration >= _LONG_VIDEO_SECONDS else _MAX_OUTPUT
+
+
+def summarize_with_fallback(
     video_id: str, title: str, transcript: str, model: str, channel: str | None = None,
     published_at: str | None = None,
+) -> tuple[str, list[str], str]:
+    """summarize_video() with the primary model, then LLM_FALLBACK_MODEL on failure.
+
+    Returns (html, tags, model_used) -- callers store model_used as
+    summary_model, so a fallback summary is never credited to the primary model.
+    LLM_REASONING_EFFORT goes to the primary model only: the fallback is meant
+    to be a model that worked without it.
+
+    A failure is SummaryRejected, a ValueError (no content -- what a reasoning
+    model that ran out of tokens returns) or any API error. When the last
+    attempt fails too its exception propagates unchanged, so callers behave as
+    they did without a fallback.
+    """
+    attempts = [(model, reasoning_effort())]
+    fallback = fallback_model()
+    if fallback and fallback != model:
+        attempts.append((fallback, None))
+    for i, (m, effort) in enumerate(attempts):
+        try:
+            html, tags = summarize_video(video_id, title, transcript, m, channel=channel,
+                                         published_at=published_at, reasoning_effort=effort)
+            return html, tags, m
+        except (SummaryRejected, ValueError, APIError) as exc:
+            if i == len(attempts) - 1:
+                raise
+            print(f"  [warn] {m} failed ({exc}), falling back to {attempts[i + 1][0]}",
+                  file=sys.stderr)
+    raise AssertionError("unreachable")
+
+
+def summarize_video(
+    video_id: str, title: str, transcript: str, model: str, channel: str | None = None,
+    published_at: str | None = None, reasoning_effort: str | None = None,
 ) -> tuple[str, list[str]]:
     """Return an (HTML-fragment summary, tags list) tuple for the video.
 
@@ -672,14 +740,16 @@ def summarize_video(
     else:
         chunk_summaries = [
             _summarize_chunk(client, model, video_id, title, chunk, i, len(chunks),
-                             published_at=published_at)
+                             published_at=published_at, reasoning_effort=reasoning_effort)
             for i, chunk in enumerate(chunks)
         ]
         user_message = _build_synthesis_message(video_id, title, transcript, chunk_summaries,
                                                 channel=channel, published_at=published_at)
 
     duration = _transcript_duration(transcript)
-    html, raw_tags = _final_pass(client, model, user_message)
+    budget = _output_budget(duration)
+    html, raw_tags = _final_pass(client, model, user_message, max_tokens=budget,
+                                 reasoning_effort=reasoning_effort)
     late = _links_past_end(html, duration)
     if late:
         # Sampling is random: a second run of the same input mostly keeps to the
@@ -688,7 +758,8 @@ def summarize_video(
         print(f"  [warn] {late} timestamp link(s) past the video's end "
               f"({renderer._seconds_to_label(duration)}), retrying once", file=sys.stderr)
         try:
-            retry_html, retry_tags = _final_pass(client, model, user_message)
+            retry_html, retry_tags = _final_pass(client, model, user_message, max_tokens=budget,
+                                                 reasoning_effort=reasoning_effort)
         except (SummaryRejected, ValueError) as exc:
             print(f"  [warn] retry failed ({exc}), keeping the first summary", file=sys.stderr)
         else:
@@ -701,7 +772,10 @@ def summarize_video(
     return _drop_links_past_end(html, duration), kept_tags
 
 
-def _final_pass(client: OpenAI, model: str, user_message: str) -> tuple[str, list[str]]:
+def _final_pass(
+    client: OpenAI, model: str, user_message: str, max_tokens: int = _MAX_OUTPUT,
+    reasoning_effort: str | None = None,
+) -> tuple[str, list[str]]:
     """One call for the final HTML summary: validated and repaired, raw tags."""
     response = client.chat.completions.create(
         model=model,
@@ -709,7 +783,8 @@ def _final_pass(client: OpenAI, model: str, user_message: str) -> tuple[str, lis
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
-        max_tokens=_MAX_OUTPUT,
+        max_tokens=max_tokens,
+        **_reasoning_kwargs(reasoning_effort),
     )
     choice = response.choices[0]
     if choice.message.content is None:

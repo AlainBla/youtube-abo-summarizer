@@ -543,6 +543,7 @@ def _process_single_video(get_service, video_id: str, model: str, now: datetime,
     # Summarize only if we have a transcript and no summary yet
     summary = None
     tags = None
+    used_model = model
     if transcript and (not existing or not existing["has_summary"]):
         if existing:
             # DB row exists — path lookup works
@@ -553,9 +554,9 @@ def _process_single_video(get_service, video_id: str, model: str, now: datetime,
             llm_input = manual if manual else transcript
         print(f"    Summarizing via {model}...")
         try:
-            summary, tags = openrouter.summarize_video(vid_id, vid_title, llm_input, model,
-                                                       channel=channel_title,
-                                                       published_at=video.get("published_at"))
+            summary, tags, used_model = openrouter.summarize_with_fallback(
+                vid_id, vid_title, llm_input, model, channel=channel_title,
+                published_at=video.get("published_at"))
         except openrouter.SummaryRejected as e:
             print(f"    Summary rejected: {e} — stored without summary.")
             summary, tags = None, None
@@ -566,7 +567,7 @@ def _process_single_video(get_service, video_id: str, model: str, now: datetime,
             transcript if not existing["has_transcript"] else None,
             summary,
             transcript_error,
-            model if summary else existing.get("summary_model"),
+            used_model if summary else existing.get("summary_model"),
             # Like the model: without a new summary the stored tags stay, or a
             # transcript fetched for a video that already has its summary would
             # strip it of its tags (update_video_with_summary() writes both).
@@ -583,7 +584,7 @@ def _process_single_video(get_service, video_id: str, model: str, now: datetime,
             "published_at": video["published_at"],
             "thumbnail_url": video["thumbnail_url"],
             "duration": video.get("duration"),
-            "summary_model": model if summary else None,
+            "summary_model": used_model if summary else None,
             "transcript": transcript,
             "transcript_lang": lang,
             "summary": summary,
@@ -750,6 +751,7 @@ def main():
                         print("    Video in dieser Region gesperrt — kein Transkript.")
 
             # Summarize only if we have a transcript and no summary yet
+            used_model = model
             if transcript and (not existing or not existing["has_summary"]):
                 if existing:
                     # DB row exists — path lookup works
@@ -760,9 +762,9 @@ def main():
                     llm_input = manual if manual else transcript
                 print(f"    Summarizing via {model}...")
                 try:
-                    summary, tags = openrouter.summarize_video(vid_id, vid_title, llm_input, model,
-                                                       channel=channel_title,
-                                                       published_at=video.get("published_at"))
+                    summary, tags, used_model = openrouter.summarize_with_fallback(
+                        vid_id, vid_title, llm_input, model, channel=channel_title,
+                        published_at=video.get("published_at"))
                 except openrouter.SummaryRejected as e:
                     print(f"    Summary rejected: {e} — stored without summary.")
                     summary, tags = None, None
@@ -776,7 +778,7 @@ def main():
                     transcript if not existing["has_transcript"] else None,
                     summary,
                     transcript_error,
-                    model if summary else existing.get("summary_model"),
+                    used_model if summary else existing.get("summary_model"),
                     tags=tags if summary else (existing.get("tags") or None),
                     transcript_lang=lang,
                 )
@@ -794,7 +796,7 @@ def main():
                     "published_at": video["published_at"],
                     "thumbnail_url": video["thumbnail_url"],
                     "duration": video.get("duration"),
-                    "summary_model": model if summary else None,
+                    "summary_model": used_model if summary else None,
                     "transcript": transcript,
                     "transcript_lang": lang,
                     "summary": summary,

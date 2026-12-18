@@ -389,15 +389,15 @@ def main():
             llm_path = store.get_llm_transcript_path(vid_id)
             llm_input = llm_path.read_text(encoding="utf-8") if llm_path else transcript
             try:
-                summary, tags = openrouter.summarize_video(vid_id, vid_title, llm_input, model,
-                                                   channel=vid_channel,
-                                                   published_at=entry.get("published_at"))
+                summary, tags, used_model = openrouter.summarize_with_fallback(
+                    vid_id, vid_title, llm_input, model, channel=vid_channel,
+                    published_at=entry.get("published_at"))
             except openrouter.SummaryRejected as e:
                 print(f"    Summary rejected: {e} — left unchanged.")
                 n_rejected += 1
                 continue
             store.update_video_with_summary(
-                vid_id, None, summary, t_error, summary_model=model, tags=tags
+                vid_id, None, summary, t_error, summary_model=used_model, tags=tags
             )
             n_summarized += 1
 

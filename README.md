@@ -56,6 +56,8 @@ Place your Google OAuth credentials in `client_secrets.json` (downloaded from th
 | `LLM_BASE_URL` | Ollama / custom | API base URL, e.g. `http://localhost:11434/v1` |
 | `LLM_MODEL` | No | Overrides `OPENROUTER_MODEL` when set |
 | `LLM_API_KEY` | No | Overrides `OPENROUTER_API_KEY` when set; omit for Ollama |
+| `LLM_REASONING_EFFORT` | No | `reasoning.effort` for the primary model (`minimal`/`low`/`medium`/`high`); required for reasoning models such as `mistralai/mistral-5-nano`, which otherwise spend the whole output budget thinking |
+| `LLM_FALLBACK_MODEL` | No | Model asked when the primary one fails (no content, rejected summary, API error); the stored `summary_model` names whichever answered |
 | `SMTP_HOST` | For email | SMTP server hostname |
 | `SMTP_PORT` | For email | `465` (SSL) or `587` (STARTTLS) |
 | `SMTP_USER` | For email | SMTP username |

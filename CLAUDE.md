@@ -462,6 +462,10 @@ Two sets of variables control which LLM is used. `LLM_*` takes precedence over
 | `LLM_BASE_URL` | 1st | — | Overrides the hardcoded OpenRouter URL |
 | `LLM_API_KEY` | 1st | — | Overrides `OPENROUTER_API_KEY` |
 | `OPENROUTER_API_KEY` | 2nd | — | Required when using OpenRouter |
+| `LLM_REASONING_EFFORT` | — | — | `reasoning: {effort}` for the primary model, unset = parameter not sent |
+| `LLM_FALLBACK_MODEL` | — | — | Asked when the primary model fails |
+
+**Reasoning models and the fallback.** `mistralai/mistral-5-nano` (in production since 2026-12-18) is a reasoning model whose reasoning cannot be disabled (`effort: none` and `enabled: false` are answered with 400). Without `LLM_REASONING_EFFORT` it thinks until `max_tokens` and returns no content (`finish_reason: "length"`); at `low` it spends 4–5 k tokens on reasoning even for a 30-minute video. Callers therefore go through `openrouter.summarize_with_fallback()`, which returns `(html, tags, model_used)`: the primary model with the effort, then `LLM_FALLBACK_MODEL` *without* a reasoning parameter (it is meant to be a model that worked without one) when the first attempt raises `SummaryRejected`, `ValueError` (no content) or an `openai.APIError`. `model_used` is what `collect.py`, `repair.py` and `whisper_collect.py` store as `summary_model`, so a fallback summary is never credited to the primary model. If the last attempt fails its exception propagates unchanged. With an effort set, chunk (map) calls get `_REASONING_RESERVE` (8192) on top of `_CHUNK_OUTPUT`, or every chunk would come back empty. Independently of the model, videos of `_LONG_VIDEO_SECONDS` (2 h, by the transcript's last marker) and more get twice `_MAX_OUTPUT` (32 768) for the final pass — Gemma 4 caps at 16 384 but OpenRouter accepts the larger request. Pinned by `tests/test_openrouter_fallback.py`.
 
 For local Ollama set `LLM_BASE_URL` + `LLM_MODEL`; no API key is needed (a
 dummy is supplied automatically). For OpenRouter set `OPENROUTER_API_KEY` +

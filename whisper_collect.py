@@ -98,13 +98,13 @@ def process(entry: dict, model: str, no_proxy: bool = False) -> bool:
 
     print(f"    Summarizing via {model}...")
     try:
-        summary, tags = openrouter.summarize_video(vid, entry["title"], text, model,
-                                                   channel=entry.get("channel_title"),
-                                                   published_at=entry.get("published_at"))
+        summary, tags, used_model = openrouter.summarize_with_fallback(
+            vid, entry["title"], text, model, channel=entry.get("channel_title"),
+            published_at=entry.get("published_at"))
     except openrouter.SummaryRejected as e:
         print(f"    Summary rejected: {e} — transcript kept, repair.py can retry.")
         return True
-    store.update_video_with_summary(vid, None, summary, None, summary_model=model, tags=tags)
+    store.update_video_with_summary(vid, None, summary, None, summary_model=used_model, tags=tags)
     return True
 
 
