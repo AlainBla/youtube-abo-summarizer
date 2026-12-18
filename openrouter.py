@@ -272,8 +272,14 @@ def _fix_heading_closers(html: str) -> str:
     return _HEADING_SEGMENT_RE.sub(_close_heading, html)
 
 
-def repair_summary_html(html: str) -> str:
+def repair_summary_html(html: str, video_id: str | None = None) -> str:
     """Run every purely textual repair over a summary fragment. No API calls.
+
+    With video_id, two more passes run once the anchors are rebuilt: every
+    timestamp link is pointed at that video (_fix_video_ids()) and bare [M:SS]
+    markers in running text become links (_link_bare_markers()). Both need the
+    ID, which the fragment itself cannot be trusted to carry -- a model that
+    mistypes it is the reason for the first pass.
 
     Order matters: a JSON-wrapped response is unwrapped first (its escaped
     newlines would otherwise look like text to the paragraph pass), then anchors
@@ -286,21 +292,68 @@ def repair_summary_html(html: str) -> str:
     links in the rest of the paragraph.
     """
     unwrapped = _unwrap_json_response(html)
-    return _dedup_timestamps(
-        _drop_stray_paragraph_ends(
-            _fix_heading_closers(
-                _fix_timestamp_links(
-                    renderer._relabel_unlabelled_ts_links(
-                        renderer._close_labelless_ts_links(
-                            renderer._close_unterminated_ts_tags(
-                                renderer._repair_broken_ts_links(unwrapped)
-                            )
-                        )
-                    )
-                )
+    anchored = renderer._relabel_unlabelled_ts_links(
+        renderer._close_labelless_ts_links(
+            renderer._close_unterminated_ts_tags(
+                renderer._repair_broken_ts_links(unwrapped)
             )
         )
     )
+    if video_id:
+        anchored = _link_bare_markers(_fix_video_ids(anchored, video_id), video_id)
+    return _dedup_timestamps(
+        _drop_stray_paragraph_ends(
+            _fix_heading_closers(
+                _fix_timestamp_links(anchored)
+            )
+        )
+    )
+
+
+# The video part of a timestamp href: "watch?v=<whatever the model typed>&t=".
+# The value may hold spaces or a word ("WYei Iz47ZNU", "51UU-o que4v4") -- the
+# model copies the ID character by character and slips.
+_TS_HREF_VIDEO_RE = re.compile(
+    r'(href="https?://(?:www\.)?youtube\.com/watch\?v=)([^&"]*)((?:&|&amp;)t=)'
+)
+# A timestamp href with the seconds where the ID belongs and no t= at all:
+# "watch?v=120" (seen from qwen4). Real IDs are 11 characters, never this.
+_TS_HREF_SECONDS_ONLY_RE = re.compile(
+    r'(href="https?://(?:www\.)?youtube\.com/watch\?v=)(\d{1,6})"'
+)
+
+
+def _fix_video_ids(html: str, video_id: str) -> str:
+    """Point every timestamp link at video_id.
+
+    53 stored summaries (Gemma, gpt-oss) carried links to a mistyped ID, which
+    open some other video or none. A link with a t= parameter is a timestamp
+    link into this video by construction, so the ID is replaced, not guessed.
+    """
+    html = _TS_HREF_VIDEO_RE.sub(lambda m: f"{m[1]}{video_id}{m[3]}", html)
+    return _TS_HREF_SECONDS_ONLY_RE.sub(lambda m: f'{m[1]}{video_id}&t={m[2]}"', html)
+
+
+# Anchors and tags are skipped as a whole; only the text between them is scanned.
+_TAG_OR_ANCHOR_RE = re.compile(r"(<a\b[^>]*>.*?</a>|<[^>]+>)", re.DOTALL)
+
+
+def _link_bare_markers(html: str, video_id: str) -> str:
+    """Turn transcript markers left in running text into timestamp links.
+
+    A model sometimes copies the transcript's "[1:00]" instead of writing the
+    anchor (mistral-5-nano: 72 bare markers in one summary, 10 links). The
+    marker is a real transcript time, so it makes a valid link.
+    """
+    def link(m: re.Match) -> str:
+        secs = _marker_seconds(m)
+        return (f'<a href="https://www.youtube.com/watch?v={video_id}&t={secs}" '
+                f'class="ts-link">{renderer._seconds_to_label(secs)}</a>')
+
+    parts = _TAG_OR_ANCHOR_RE.split(html)
+    for i in range(0, len(parts), 2):  # even indices are text between tags
+        parts[i] = _MARKER_RE.sub(link, parts[i])
+    return "".join(parts)
 
 
 def _dedup_timestamps(html: str) -> str:
@@ -749,7 +802,7 @@ def summarize_video(
     duration = _transcript_duration(transcript)
     budget = _output_budget(duration)
     html, raw_tags = _final_pass(client, model, user_message, max_tokens=budget,
-                                 reasoning_effort=reasoning_effort)
+                                 reasoning_effort=reasoning_effort, video_id=video_id)
     late = _links_past_end(html, duration)
     if late:
         # Sampling is random: a second run of the same input mostly keeps to the
@@ -759,7 +812,8 @@ def summarize_video(
               f"({renderer._seconds_to_label(duration)}), retrying once", file=sys.stderr)
         try:
             retry_html, retry_tags = _final_pass(client, model, user_message, max_tokens=budget,
-                                                 reasoning_effort=reasoning_effort)
+                                                 reasoning_effort=reasoning_effort,
+                                                 video_id=video_id)
         except (SummaryRejected, ValueError) as exc:
             print(f"  [warn] retry failed ({exc}), keeping the first summary", file=sys.stderr)
         else:
@@ -774,7 +828,7 @@ def summarize_video(
 
 def _final_pass(
     client: OpenAI, model: str, user_message: str, max_tokens: int = _MAX_OUTPUT,
-    reasoning_effort: str | None = None,
+    reasoning_effort: str | None = None, video_id: str | None = None,
 ) -> tuple[str, list[str]]:
     """One call for the final HTML summary: validated and repaired, raw tags."""
     response = client.chat.completions.create(
@@ -794,4 +848,4 @@ def _final_pass(
     _validate_summary(html, getattr(choice, "finish_reason", None))
     # Repair links before deduping — dedup compares t= values, which are only
     # meaningful once they have been recomputed from the labels.
-    return repair_summary_html(html), raw_tags
+    return repair_summary_html(html, video_id), raw_tags

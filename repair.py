@@ -136,7 +136,9 @@ def _transcript_duration(video_id: str) -> int | None:
 def fix_links(entries, dry_run: bool) -> int:
     """Rewrite stored summaries through openrouter's timestamp-link repair.
 
-    Purely textual: recomputes each t= from its visible label, closes anchors the
+    Purely textual: points every timestamp link at the entry's own video ID,
+    turns bare [M:SS] markers in the text into links, recomputes each t= from
+    its visible label, closes anchors the
     model left open, adds the missing ts-link class, drops </p> tags the
     model placed mid-sentence, closes headings left open, and removes links
     pointing past the last marker of the stored transcript (invented times).
@@ -152,7 +154,8 @@ def fix_links(entries, dry_run: bool) -> int:
             continue
         before = path.read_text(encoding="utf-8")
         after = openrouter._drop_links_past_end(
-            openrouter.repair_summary_html(before), _transcript_duration(entry["video_id"])
+            openrouter.repair_summary_html(before, entry["video_id"]),
+            _transcript_duration(entry["video_id"])
         )
         if after == before:
             continue

@@ -64,7 +64,7 @@ def test_fix_links_path_triggers_the_signal(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(repair.store, "SUMMARIES_DIR", tmp_path)
     (tmp_path / "vid1.html").write_text("<p>before</p>", encoding="utf-8")
-    monkeypatch.setattr(repair.openrouter, "repair_summary_html", lambda html: html + " changed")
+    monkeypatch.setattr(repair.openrouter, "repair_summary_html", lambda html, video_id=None: html + " changed")
 
     assert repair.main() == repair.EXIT_CONTENT_CHANGED
 
@@ -77,7 +77,7 @@ def test_fix_links_path_dry_run_still_exits_zero(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(repair.store, "SUMMARIES_DIR", tmp_path)
     (tmp_path / "vid1.html").write_text("<p>before</p>", encoding="utf-8")
-    monkeypatch.setattr(repair.openrouter, "repair_summary_html", lambda html: html + " changed")
+    monkeypatch.setattr(repair.openrouter, "repair_summary_html", lambda html, video_id=None: html + " changed")
 
     assert repair.main() == 0
     # dry-run must not have written anything back
