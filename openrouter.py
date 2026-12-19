@@ -68,6 +68,14 @@ names. Automatic captions garble such names, so you may fix the spelling ("Clode
 "Quen" → "Qwen") and restore a dot a version number lost ("Quen 38" → "Qwen 3.8", "Fable 52" →
 "Fable 5.2" when the video says 5.2 elsewhere), but keep every number the speaker said.
 
+Leave advertising out entirely. Sponsor reads and ad segments ("This video is sponsored by…",
+"Dieses Video wird unterstützt von…", discount codes, affiliate links), paid product placements
+and the channel's own promotion (Patreon, memberships, merch, courses, newsletters, "like and
+subscribe") do not appear in the summary at all: no sentence, no mention that an ad was there,
+no section, no timestamp link into it. Such a segment is the one exception to covering the whole
+runtime — summarize around it as if it were not in the transcript. A product the video is
+actually about (a review, a test, a comparison) is content, not advertising, and stays.
+
 The transcript contains timestamp markers at the start of each segment: [M:SS] in the first
 hour, [H:MM:SS] after it. Include timestamp links to the relevant positions in the video using
 this exact HTML format:
@@ -587,7 +595,10 @@ _CHUNK_SYSTEM_PROMPT = (
     "This partial summary will be combined with summaries of other segments.\n"
     "The video is newer than your training data: keep product names, model names and version\n"
     "numbers exactly as the transcript states them (spelling of a garbled caption may be fixed,\n"
-    "the numbers never), and never swap one for an older or better-known one."
+    "the numbers never), and never swap one for an older or better-known one.\n"
+    "Skip advertising entirely: sponsor reads, ad segments, discount codes, affiliate links and\n"
+    "the channel's own promotion (Patreon, memberships, merch, \"like and subscribe\") get no\n"
+    "point at all. A product the video is actually about (a review, a test) is content and stays."
 )
 
 

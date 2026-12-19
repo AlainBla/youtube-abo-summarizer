@@ -171,3 +171,26 @@ def test_an_unknown_or_malformed_date_leaves_no_line_behind():
     for value in (None, "", "gestern", "2026-11"):
         msg = openrouter._build_user_message("abc123xyz", "T", "t", published_at=value)
         assert "Video published" not in msg
+
+
+# ── advertising is left out ──────────────────────────────────────────────────
+
+def test_the_prompt_tells_the_model_to_leave_advertising_out():
+    p = openrouter.SYSTEM_PROMPT
+    assert "Leave advertising out entirely" in p
+    assert "sponsored by" in p
+    assert "no timestamp link into it" in p
+
+
+def test_advertising_is_the_one_exception_to_full_coverage():
+    assert "the one exception to covering the whole" in openrouter.SYSTEM_PROMPT
+
+
+def test_a_reviewed_product_is_not_advertising():
+    assert "is content, not advertising, and stays" in openrouter.SYSTEM_PROMPT
+
+
+def test_the_chunk_pass_skips_advertising_too():
+    p = openrouter._CHUNK_SYSTEM_PROMPT
+    assert "Skip advertising entirely" in p
+    assert "is content and stays" in p
