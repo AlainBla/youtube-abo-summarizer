@@ -631,6 +631,9 @@ def main():
 
     # --- Resolve channel list ---
     get_service = _lazy_service(require_token=not args.auth)
+    # Batch mode covers the channel loop only: --video (the Ingest button)
+    # stays synchronous, or "Auf Zusammenfassung warten" would time out.
+    batch_mode = openrouter.batch_model()
 
     if args.auth:
         # Before anything else: credentials that cannot work would send
@@ -750,9 +753,14 @@ def main():
                     elif transcript_error == "country_blocked":
                         print("    Video in dieser Region gesperrt — kein Transkript.")
 
-            # Summarize only if we have a transcript and no summary yet
+            # Summarize only if we have a transcript and no summary yet --
+            # in batch mode batch_summarize.py does that after this run.
             used_model = model
-            if transcript and (not existing or not existing["has_summary"]):
+            if transcript and (not existing or not existing["has_summary"]) and batch_mode:
+                print(f"    Left for the batch run ({batch_mode}).")
+                summary = None
+                tags = None
+            elif transcript and (not existing or not existing["has_summary"]):
                 if existing:
                     # DB row exists — path lookup works
                     llm_path = store.get_llm_transcript_path(vid_id)

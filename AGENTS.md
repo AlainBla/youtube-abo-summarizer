@@ -166,6 +166,7 @@ The worker calls `collect.py --video=<id>` (the `=` form: a leading-dash video I
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | Override OpenRouter; use for Ollama |
 | `LLM_REASONING_EFFORT` | `reasoning.effort` for the primary model; needed for reasoning models (Mistral 5 Nano) |
 | `LLM_FALLBACK_MODEL` | Asked when the primary model fails; stored as `summary_model` when it answers |
+| `LLM_BATCH_MODEL` | Batch mode: `batch_summarize.py` summarizes the channel loop's videos through OpenRouter's Batch API; `--video` stays synchronous |
 | `SUMMARY_LANG` | Language name for LLM output (default: `German`) |
 | `TRANSCRIPT_LANGS` | BCP-47 priority list (default: `de,en`) |
 | `SOCKS_PROXY_URL` | Local SOCKS proxy, tried before Webshare; probed, skipped when unreachable |

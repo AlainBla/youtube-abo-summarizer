@@ -853,11 +853,80 @@ def _final_pass(
         **_reasoning_kwargs(reasoning_effort),
     )
     choice = response.choices[0]
-    if choice.message.content is None:
-        finish_reason = getattr(choice, "finish_reason", "unknown")
-        raise ValueError(f"Model returned no content (finish_reason={finish_reason!r})")
-    html, raw_tags = _clean_response(choice.message.content)
-    _validate_summary(html, getattr(choice, "finish_reason", None))
+    return _finish_final(choice.message.content, getattr(choice, "finish_reason", None),
+                         video_id)
+
+
+def _finish_final(content: str | None, finish_reason: str | None,
+                  video_id: str | None) -> tuple[str, list[str]]:
+    """Validate and repair one final-pass answer: (html, raw tags).
+
+    Shared by the sync call and by batch results, so a summary that arrives
+    hours later through the Batch API passes exactly the same checks.
+    """
+    if content is None:
+        raise ValueError(f"Model returned no content (finish_reason={finish_reason or 'unknown'!r})")
+    html, raw_tags = _clean_response(content)
+    _validate_summary(html, finish_reason)
     # Repair links before deduping — dedup compares t= values, which are only
     # meaningful once they have been recomputed from the labels.
     return repair_summary_html(html, video_id), raw_tags
+
+
+# ── Batch API ────────────────────────────────────────────────────────────────
+
+def batch_model() -> str | None:
+    """LLM_BATCH_MODEL as the Batch API wants it, or None when batch mode is off.
+
+    OpenRouter lists batch endpoints as "<slug>:batch", but a batch is
+    submitted with the plain slug (the ":batch" form is refused on
+    chat/completions and not needed on /batches), so the suffix is dropped.
+    """
+    m = os.environ.get("LLM_BATCH_MODEL", "").strip()
+    if m.endswith(":batch"):
+        m = m[: -len(":batch")]
+    return m or None
+
+
+def batch_request_body(
+    video_id: str, title: str, transcript: str, channel: str | None = None,
+    published_at: str | None = None, reasoning_effort: str | None = None,
+) -> dict | None:
+    """The chat/completions body for one video's summary, or None.
+
+    None when the transcript needs the map-reduce path: its chunk calls would
+    each be a batch round trip of their own, so such a video is summarized
+    synchronously instead.
+    """
+    transcript = _normalize_markers(transcript)
+    if len(_split_transcript_chunks(transcript)) > 1:
+        return None
+    user_message = _build_user_message(video_id, title, transcript, channel=channel,
+                                       published_at=published_at)
+    body = {
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_message},
+        ],
+        "max_tokens": _output_budget(_transcript_duration(transcript)),
+    }
+    if reasoning_effort:
+        body["reasoning"] = {"effort": reasoning_effort}
+    return body
+
+
+def finish_batch_summary(
+    video_id: str, transcript: str, content: str | None, finish_reason: str | None,
+) -> tuple[str, list[str]]:
+    """A batch result turned into what summarize_video() returns: (html, tags).
+
+    Same validation, repair, tag gate and past-the-end link drop as the sync
+    path. The sync path's one retry for links past the end is skipped -- it
+    would be another batch round trip -- and the links are dropped instead.
+    Raises SummaryRejected / ValueError like the sync path.
+    """
+    html, raw_tags = _finish_final(content, finish_reason, video_id)
+    duration = _transcript_duration(_normalize_markers(transcript))
+    kept_tags, rejected_tags = tag_vocab.canonicalize(raw_tags)
+    tag_vocab.record_candidates(rejected_tags)
+    return _drop_links_past_end(html, duration), kept_tags

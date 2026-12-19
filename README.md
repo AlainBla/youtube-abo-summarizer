@@ -59,6 +59,7 @@ Place your Google OAuth credentials in `client_secrets.json` (downloaded from th
 | `LLM_API_KEY` | No | Overrides `OPENROUTER_API_KEY` when set; omit for Ollama |
 | `LLM_REASONING_EFFORT` | No | `reasoning.effort` for the primary model (`minimal`/`low`/`medium`/`high`); required for reasoning models such as `mistralai/mistral-5-nano`, which otherwise spend the whole output budget thinking |
 | `LLM_FALLBACK_MODEL` | No | Model asked when the primary one fails (no content, rejected summary, API error); the stored `summary_model` names whichever answered |
+| `LLM_BATCH_MODEL` | No | Batch mode: scheduled collection leaves summaries to `batch_summarize.py`, which sends them through OpenRouter's Batch API (about half the price, answers within hours); `--video`/Ingest stays synchronous |
 | `SMTP_HOST` | For email | SMTP server hostname |
 | `SMTP_PORT` | For email | `465` (SSL) or `587` (STARTTLS) |
 | `SMTP_USER` | For email | SMTP username |
@@ -708,7 +709,7 @@ Recommended crontab setup:
 
 | Script | Purpose |
 |---|---|
-| `collect.sh` | Runs `collect.py --auth`, then `whisper_collect.py`; re-exports the archive as soon as new videos were stored (the personal pair when `EXPORT_USER` is set in `cron.env`); schedule this frequently |
+| `collect.sh` | Runs `collect.py --auth`, then `whisper_collect.py`, then `batch_summarize.py`; re-exports the archive as soon as new videos were stored (the personal pair when `EXPORT_USER` is set in `cron.env`); schedule this frequently |
 | `run_6hours.sh` | Renders and emails a 6-hour digest via `report.py` |
 | `run_12hours.sh` | Renders and emails a 12-hour digest via `report.py` |
 | `run_daily.sh` | Renders and emails a 24-hour digest via `report.py` |
@@ -751,6 +752,7 @@ timestamp, so the archive's "new videos" banner would be permanently lit for eve
 | `export.py` | Export CLI: renders a self-contained HTML archive with client-side search, channel/tag/read/bookmark filters, sort (publish date, date added, channel, title), and pagination; `--user` renders a personal view plus the full archive beside it |
 | `export_stats.py` | Appends one line per personal export to `data/export_stats.jsonl` and reads the series back for the backlog tooltip; series are keyed by user, `--read-days` and time window |
 | `sync_state.py` | Read-only access to the sync server's per-user read and bookmark flags; shared by `export.py --user` and `ebook.py --user` |
+| `batch_summarize.py` | Batch mode (`LLM_BATCH_MODEL`): stores the answers of finished batches, falls back to a sync summary for failed ones, and submits newly collected videos as one batch |
 | `whisper_collect.py` / `whisper_transcribe.py` | Transcribe videos of caption-less channels (`WHISPER_CHANNELS`) from their audio via OpenRouter speech-to-text, then summarize |
 | `repair.py` | Repair CLI: re-fetches missing transcripts and re-summarizes missing/broken summaries (also re-generates tags with `--force-summarize`); `--remap-tags` rewrites stored tags through the controlled vocabulary and `tag_aliases.json`, no LLM calls; `--fill-durations` looks up missing video durations |
 | `recover_from_export.py` | Restores store entries from a previously exported HTML file; inserts missing DB rows and summary files; leaves existing entries untouched; supports `--dry-run` |

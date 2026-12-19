@@ -328,6 +328,9 @@ def main():
     n_summarized = 0
     n_skipped = 0
     n_rejected = 0
+    # Videos a submitted batch will answer: a bare run must not pay for them
+    # twice. Naming them (--video) or --force-summarize still goes ahead.
+    in_batch = set() if (video_filter or args.force_summarize) else store.batch_video_ids(pending_only=True)
 
     for entry in entries:
         vid_id    = entry["video_id"]
@@ -342,6 +345,10 @@ def main():
         needs_summary    = not s_exists or args.force_summarize
 
         if not needs_transcript and not needs_summary:
+            n_skipped += 1
+            continue
+        if vid_id in in_batch and not needs_transcript:
+            print(f"  {vid_id}: waiting for its batch, skipped")
             n_skipped += 1
             continue
 

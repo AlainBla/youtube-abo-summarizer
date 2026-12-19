@@ -35,6 +35,21 @@ CREATE TABLE IF NOT EXISTS videos (
 );
 """
 
+# One row per video submitted to the Batch API. A row stays after its batch is
+# done ("done"/"failed"): batch_summarize.py submits a video only once, so a
+# video whose summary keeps failing is not paid for again every hour.
+_BATCH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS batch_jobs (
+    video_id      TEXT NOT NULL,
+    batch_id      TEXT NOT NULL,
+    custom_id     TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    submitted_at  TEXT NOT NULL,
+    state         TEXT NOT NULL DEFAULT 'pending',
+    PRIMARY KEY (video_id, batch_id)
+);
+"""
+
 _MIGRATIONS = [
     ("duration",         "ALTER TABLE videos ADD COLUMN duration TEXT"),
     ("summary_model",    "ALTER TABLE videos ADD COLUMN summary_model TEXT"),
@@ -50,6 +65,7 @@ def _conn() -> sqlite3.Connection:
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.execute(_SCHEMA)
+    c.execute(_BATCH_SCHEMA)
     cols = {row[1] for row in c.execute("PRAGMA table_info(videos)")}
     for col, stmt in _MIGRATIONS:
         if col not in cols:
@@ -179,6 +195,60 @@ def update_video_with_summary(
         (TRANSCRIPTS_DIR / fname).write_text(transcript, encoding="utf-8")
     if summary is not None:
         (SUMMARIES_DIR / f"{video_id}.html").write_text(summary, encoding="utf-8")
+
+
+def add_batch_jobs(batch_id: str, model: str, jobs: list[tuple[str, str]],
+                   submitted_at: str) -> None:
+    """Record a submitted batch: jobs is [(custom_id, video_id), ...]."""
+    with _conn() as c:
+        c.executemany(
+            """INSERT OR REPLACE INTO batch_jobs
+               (video_id, batch_id, custom_id, model, submitted_at, state)
+               VALUES (?, ?, ?, ?, ?, 'pending')""",
+            [(vid, batch_id, cid, model, submitted_at) for cid, vid in jobs],
+        )
+
+
+def videos_awaiting_summary(collected_since: str) -> list[dict]:
+    """Rows collected at or after collected_since that have a transcript but no summary.
+
+    Metadata only, newest first; no transcript or summary is read, so the
+    hourly batch run costs one query plus a stat per recent video.
+    """
+    rows = _conn().execute(
+        "SELECT * FROM videos WHERE collected_at >= ? ORDER BY collected_at DESC",
+        (collected_since,),
+    ).fetchall()
+    out = []
+    for row in rows:
+        d = dict(row)
+        if (SUMMARIES_DIR / f"{d['video_id']}.html").exists():
+            continue
+        if _resolve_transcript_path(d["video_id"], d.get("transcript_lang")) is None:
+            continue
+        out.append(d)
+    return out
+
+
+def pending_batch_jobs() -> list[dict]:
+    """Every job still waiting for its batch, oldest batch first."""
+    rows = _conn().execute(
+        "SELECT * FROM batch_jobs WHERE state = 'pending' ORDER BY submitted_at, batch_id"
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def batch_video_ids(pending_only: bool = False) -> set[str]:
+    """Videos that have (pending_only: still have) a job in some batch."""
+    q = "SELECT video_id FROM batch_jobs" + (" WHERE state = 'pending'" if pending_only else "")
+    return {r[0] for r in _conn().execute(q)}
+
+
+def finish_batch_job(video_id: str, batch_id: str, state: str) -> None:
+    """Close one job: state is 'done' or 'failed'."""
+    with _conn() as c:
+        c.execute("UPDATE batch_jobs SET state = ? WHERE video_id = ? AND batch_id = ?",
+                  (state, video_id, batch_id))
 
 
 def update_tags(video_id: str, tags: list[str]) -> None:

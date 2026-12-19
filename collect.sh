@@ -44,6 +44,7 @@ COLLECT_TIMEOUT="${COLLECT_TIMEOUT:-30m}"
 # Upper bound for the Whisper step (whisper_collect.py), separate from the
 # collection's own.
 WHISPER_TIMEOUT="${WHISPER_TIMEOUT:-20m}"
+BATCH_TIMEOUT="${BATCH_TIMEOUT:-20m}"
 EXIT_NEW_VIDEOS=10
 # collect.py signals "these credentials cannot work" with 11; the run is then
 # repeated from the channel list, which needs neither token nor quota.
@@ -95,6 +96,21 @@ if [ "$rc" -eq 0 ] || [ "$rc" -eq "$EXIT_NEW_VIDEOS" ]; then
     elif [ "$wrc" -ne 0 ]; then
         echo "[$(date -Iseconds)] WARNING: whisper_collect.py exited $wrc." >> "$REPO/cron.log"
     fi
+fi
+
+# Batch mode (LLM_BATCH_MODEL in .env): store the answers of finished batches
+# and submit what this run collected. Runs whatever the collection's outcome
+# -- a batch that finished hours ago must not wait for a healthy collect run.
+# Without LLM_BATCH_MODEL it prints one line and exits 0.
+brc=0
+timeout -k 30s "$BATCH_TIMEOUT" python3 batch_summarize.py >> "$REPO/cron.log" 2>&1 || brc=$?
+if [ "$brc" -eq "$EXIT_NEW_VIDEOS" ]; then
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne "$EXIT_NEW_VIDEOS" ]; then
+        echo "[$(date -Iseconds)] WARNING: collection exited $rc; exporting anyway for the batch summaries." >> "$REPO/cron.log"
+    fi
+    rc=$EXIT_NEW_VIDEOS
+elif [ "$brc" -ne 0 ]; then
+    echo "[$(date -Iseconds)] WARNING: batch_summarize.py exited $brc." >> "$REPO/cron.log"
 fi
 
 if [ "$rc" -eq "$EXIT_NEW_VIDEOS" ]; then
