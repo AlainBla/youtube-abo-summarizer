@@ -336,6 +336,7 @@
       border-left: 3px solid;
     }
     .no-transcript.unavailable { color: #666; border-color: #333; }
+    .no-transcript.pending { color: #8a9aa8; border-color: #2a3a48; }
     .no-transcript.ip-blocked { color: #c0824a; background: #1f1508; border-color: #7a4a1a; }
     .no-transcript.rate-limited { color: #b0a040; background: #181508; border-color: #6a5f10; }
     .no-transcript.country-blocked { color: #7a9fc0; background: #080e18; border-color: #1a3a5a; }
@@ -601,8 +602,10 @@
 <p class="no-transcript rate-limited">{{ t.transcript_rate_limited }}</p>
 {%- elif v.transcript_error == 'country_blocked' -%}
 <p class="no-transcript country-blocked">{{ t.transcript_country_blocked }}</p>
-{%- else -%}
+{%- elif v.transcript_error == 'whisper_failed' -%}
 <p class="no-transcript unavailable">{{ t.transcript_unavailable }}</p>
+{%- else -%}
+<p class="no-transcript unavailable" data-published="{{ v.published_at|esch }}">{{ t.transcript_unavailable }}</p>
 {%- endif -%}
 {%- if sync_url and not v.summary_preview %}<button class="retry-btn" data-published="{{ v.published_at|esch }}" onclick="retryVideo('{{ v.video_id|esch }}', this)" hidden>{{ t.retry_btn }}</button>{% endif -%}
 </div>
@@ -951,6 +954,7 @@ const I18N = {
     shareBtn: 'Link kopieren',
     clearInput: 'Eingabe löschen',
     retryBtn: 'Erneut versuchen',
+    summaryPending: 'Zusammenfassung folgt.',
     retryQueued: 'Eingereiht',
     shareCopied: 'Kopiert',
     singleVideo: 'Einzelnes Video',
@@ -1085,6 +1089,7 @@ const I18N = {
     shareBtn: 'Copy link',
     clearInput: 'Clear input',
     retryBtn: 'Try again',
+    summaryPending: 'Summary coming soon.',
     retryQueued: 'Queued',
     shareCopied: 'Copied',
     singleVideo: 'Single video',
@@ -1813,6 +1818,35 @@ function syncToggle(type, videoId, value) {
   });
 }
 {% endif %}
+
+// ── "Zusammenfassung folgt" on young videos ──────────────────────────────────
+// A video without a summary reads "Zusammenfassung folgt" for its first day:
+// captions often appear hours after the release, and the retry button above
+// opens after the same 24 h, so the two hand over. Decided here, at view time,
+// not at export time -- an archive page stays open, or cached, far longer
+// than a day. Only the plain "no transcript" note carries data-published; the
+// specific errors and a failed Whisper run keep their own wording.
+var SUMMARY_PENDING_MS = 24 * 60 * 60 * 1000;
+
+// Pure: is a video published at `publishedAt` still young enough at `now` (ms)?
+function summaryPending(publishedAt, now) {
+  var t = Date.parse(publishedAt || '');
+  return !isNaN(t) && now - t < SUMMARY_PENDING_MS;
+}
+
+function refreshPendingNotes() {
+  var s = I18N[currentLang || 'de'];
+  var now = Date.now();
+  document.querySelectorAll('.no-transcript[data-published]').forEach(function (p) {
+    var pending = summaryPending(p.getAttribute('data-published'), now);
+    p.classList.toggle('pending', pending);
+    p.classList.toggle('unavailable', !pending);
+    p.textContent = pending ? s.summaryPending : s.transcriptUnavailable;
+  });
+}
+// The pre-rendered first page is in the DOM already; renderPage() covers
+// every later render.
+refreshPendingNotes();
 
 // ── Language detection ─────────────────────────────────────────────────────────
 function detectLang() {
@@ -3179,8 +3213,10 @@ function buildCard(v) {
     summaryHtml = '<p class="no-transcript rate-limited">' + s.transcriptRateLimited + '</p>';
   } else if (v.transcript_error === 'country_blocked') {
     summaryHtml = '<p class="no-transcript country-blocked">' + s.transcriptCountryBlocked + '</p>';
-  } else {
+  } else if (v.transcript_error === 'whisper_failed') {
     summaryHtml = '<p class="no-transcript unavailable">' + s.transcriptUnavailable + '</p>';
+  } else {
+    summaryHtml = '<p class="no-transcript unavailable" data-published="' + escHtml(v.published_at) + '">' + s.transcriptUnavailable + '</p>';
   }
   {% if sync_url %}if (!summary) {
     summaryHtml += '<button class="retry-btn" data-published="' + escHtml(v.published_at) + '" onclick="retryVideo(\'' + escHtml(v.video_id) + '\', this)" hidden>' + s.retryBtn + '</button>';
@@ -3440,6 +3476,7 @@ function renderPage(page, skipScroll) {
         + '</p>';
   }
 
+  refreshPendingNotes();
   {% if sync_url %}refreshRetryButtons();{% endif %}
 
   // A shared link should show the whole summary, not the "more" teaser.

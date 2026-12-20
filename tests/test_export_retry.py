@@ -104,3 +104,53 @@ def test_both_languages_carry_the_retry_strings():
     html = render_export([_no_summary("v1")], sync_url=SYNC)
     for key in ("retryBtn", "retryQueued"):
         assert html.count(key + ":") == 2, key
+
+
+# ── "Zusammenfassung folgt" on young videos ──────────────────────────────────
+
+def test_only_the_plain_note_carries_the_publish_date():
+    videos = [_no_summary("plain000001"),
+              video("blocked0001", "2026-01-01T00:00:00Z", summary=None, transcript_error="country_blocked"),
+              video("whisper0001", "2026-01-01T00:00:00Z", summary=None, transcript_error="whisper_failed")]
+    html = render_export(videos)
+    grid = re.search(r'<div id="grid">(.*?)</div>\s*<!-- /grid -->', html, re.S).group(1)
+    cards = {re.search(r'data-video-id="([^"]+)"', c).group(1): c
+             for c in re.findall(r"<article .*?</article>", grid, re.S)}
+    note = lambda vid: cards[vid].split('class="no-transcript')[1].split(">")[0]
+    assert 'data-published="2026-01-01T00:00:00Z"' in note("plain000001")
+    assert "data-published" not in note("blocked0001")
+    assert "data-published" not in note("whisper0001")
+
+
+@needs_node
+def test_summary_pending_is_true_for_the_first_day_only():
+    html = render_export([video("v1", "2026-01-01T00:00:00Z")])
+    out = run_node(extract_script(html), """
+      var t = Date.parse('2026-01-01T00:00:00Z');
+      console.log(JSON.stringify([
+        summaryPending('2026-01-01T00:00:00Z', t + 60 * 1000),
+        summaryPending('2026-01-01T00:00:00Z', t + 23 * 3600 * 1000),
+        summaryPending('2026-01-01T00:00:00Z', t + 24 * 3600 * 1000),
+        summaryPending('', t), summaryPending('kaputt', t)]));
+    """).strip().splitlines()[-1]
+    assert json.loads(out) == [True, True, False, False, False]
+
+
+@needs_node
+def test_pre_rendered_note_matches_buildCard_without_sync():
+    videos = [_no_summary("v2", "2026-02-01T00:00:00Z"),
+              video("v3", "2026-01-01T00:00:00Z", summary=None, transcript_error="whisper_failed")]
+    html = render_export(videos)
+    built = json.loads(run_node(extract_script(html), """
+      bootstrap().then(function () { console.log(JSON.stringify(VIDEOS.map(buildCard))); });
+    """).strip().splitlines()[-1])
+    grid = re.search(r'<div id="grid">(.*?)</div>\s*<!-- /grid -->', html, re.S).group(1)
+    pre = re.findall(r"<article .*?</article>", grid, re.S)
+    for a, b in zip(pre, built):
+        assert _normalize(a) == _normalize(b)
+
+
+def test_both_languages_have_the_string():
+    html = render_export([video("v1", "2026-01-01T00:00:00Z")])
+    assert "summaryPending: 'Zusammenfassung folgt.'" in html
+    assert "summaryPending: 'Summary coming soon.'" in html
