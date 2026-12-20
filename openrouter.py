@@ -48,14 +48,22 @@ Structure your response in clean HTML using these elements only (no full documen
 - <p> for paragraphs
 - <ul>/<li> for bullet points — only when the content is genuinely a list or enumeration
 
+Be concise. The reader wants the substance in a fraction of the video's time: what is
+claimed, decided, shown or concluded — not the course of the conversation, not every example,
+not small talk, greetings or repetitions. One sentence per point; leave out what does not
+change the reader's picture. Stay within these lengths (whole summary, without the tags line):
+short videos (<15 min): at most 150 words; medium (15–45 min): at most 300 words;
+long (45 min–2 h): at most 450 words; longer: at most 650 words.
+
 Summary structure:
-1. A short introductory <p> (2–3 sentences) stating the topic and main thesis.
+1. A short introductory <p> (1–2 sentences) stating the topic and main thesis.
 2. One <h3> section per major topic, strictly in chronological order. Cover the full runtime of
-   the video — do not skip large portions. Scale the number of sections to video length:
-   short videos (<15 min): 2–3 sections; medium (15–45 min): 4–6 sections; long (>45 min): 6–10 sections.
-   Each section body is written as flowing prose in one or more <p> elements — not bullet points.
+   the video — do not skip large portions, but merge related topics. Scale the number of
+   sections to video length: short videos (<15 min): 1–2 sections; medium (15–45 min):
+   2–4 sections; long (>45 min): 4–6 sections.
+   Each section body is one short <p> of flowing prose — not bullet points.
    Only use <ul>/<li> if the content is an actual enumeration (e.g. a list of steps or items).
-3. A concluding <h3> with a short <p> (2–3 sentences) summarising the overall message.
+3. A concluding <h3> with one <p> of 1–2 sentences summarising the overall message.
 
 Name the person speaking. The user message carries the channel as
 <channel>...</channel>: use that name — "SpeckObst erklärt…", "Alex Ziskind zeigt…" — unless
@@ -93,9 +101,8 @@ last marker, in order.
 - For <h3> headings: place the timestamp link at the end of the heading.
 - For <p> paragraphs and <li> items: place each timestamp link directly after the sentence
   it belongs to — not at the end of the paragraph. Each sentence that covers a new transcript
-  segment gets its own timestamp immediately following the full stop. For longer paragraphs,
-  this means 3–4 timestamps are distributed across the paragraph at the sentence level, not
-  grouped at the end.
+  segment gets its own timestamp immediately following the full stop, so the timestamps are
+  distributed across the paragraph at the sentence level, not grouped at the end.
 
 After the HTML summary, append exactly one line in this format:
 <!-- tags: Tag1, Tag2, Tag3 -->
@@ -670,6 +677,31 @@ def _published_line(published_at: str | None) -> str:
     return f"Video published: {day}\n" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else ""
 
 
+# Word caps by video length, as the system prompt lists them. The model also
+# gets its own video's cap in the user message: GLM-5.3-Flash ran past the
+# general list by half again (228 words for a 5-minute video against 150).
+_WORD_LIMITS = ((15 * 60, 150), (45 * 60, 300), (2 * 3600, 450))
+_WORD_LIMIT_LONGEST = 650
+
+
+def _word_limit(duration: int | None) -> int | None:
+    """The summary's word cap for a video of `duration` seconds, None if unknown."""
+    if not duration:
+        return None
+    for upper, limit in _WORD_LIMITS:
+        if duration < upper:
+            return limit
+    return _WORD_LIMIT_LONGEST
+
+
+def _length_line(duration: int | None) -> str:
+    """Duration plus this video's word cap, or nothing when the duration is unknown."""
+    if not duration:
+        return ""
+    return (f"Video duration: {_format_duration(duration)}\n"
+            f"Length limit: at most {_word_limit(duration)} words for the whole summary.\n")
+
+
 def _build_user_message(
     video_id: str, title: str, transcript: str, channel: str | None = None,
     published_at: str | None = None,
@@ -682,11 +714,10 @@ def _build_user_message(
     injection via crafted video metadata.
     """
     duration = _transcript_duration(transcript)
-    duration_line = f"Video duration: {_format_duration(duration)}\n" if duration else ""
     return (
         f"Video ID: {video_id}\n"
         f"{_published_line(published_at)}"
-        f"{duration_line}"
+        f"{_length_line(duration)}"
         f"{_channel_line(channel)}"
         f"Video title: <title>{title}</title>\n\n"
         f"Transcript (with timestamps):\n"
@@ -773,11 +804,10 @@ def _build_synthesis_message(
     the single-pass message does.
     """
     duration = _transcript_duration(transcript)
-    duration_line = f"Video duration: {_format_duration(duration)}\n" if duration else ""
     parts = [
         f"Video ID: {video_id}\n",
         _published_line(published_at),
-        f"{duration_line}",
+        _length_line(duration),
         _channel_line(channel),
         f"Video title: <title>{title}</title>\n\n",
         "The transcript was too long for a single pass. "
