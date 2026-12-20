@@ -292,6 +292,65 @@ def _fix_heading_closers(html: str) -> str:
     return _HEADING_SEGMENT_RE.sub(_close_heading, html)
 
 
+# Block elements that may contain running text, or hold it in a child that
+# does. A line of text outside every one of them is a paragraph the model
+# forgot to open.
+_TEXT_BLOCK_TAGS = ("p", "ul", "ol", "li", "blockquote", "table", "pre",
+                    "h1", "h2", "h3", "h4", "h5", "h6")
+_TEXT_BLOCK_RE = re.compile(
+    r"<(?P<close>/?)(?P<tag>%s)\b[^>]*>" % "|".join(_TEXT_BLOCK_TAGS), re.IGNORECASE)
+# A line that starts with a structural tag (or a comment) is markup, not text.
+_STRUCTURAL_START_RE = re.compile(
+    r"<(?:!--|/?(?:%s|div|section|article|header|footer|figure|figcaption|img|iframe|dl|dt|dd|hr|br)\b)"
+    % "|".join(_TEXT_BLOCK_TAGS),
+    re.IGNORECASE)
+_FENCE_LINE_RE = re.compile(r"```[\w-]*")
+_MD_HEADING_RE = re.compile(r"(?P<hashes>#{1,6})\s+(?P<text>.+?)\s*#*\s*$")
+
+
+def _wrap_bare_paragraphs(html: str) -> str:
+    """Put running text the model left outside any block into a <p>.
+
+    GLM-5.3-Flash now and then drops the paragraph tags, for the intro only
+    (11 summaries) or for every paragraph, with a Markdown title on top
+    (eR8zhYYg-yc). The text still shows, but without paragraph spacing, and
+    with no </p> anywhere the card has no "more" split. A line counts as bare
+    when it lies outside every text block and starts with text or an inline
+    tag; each such line becomes one paragraph. A Markdown heading becomes an
+    <h3> -- except a "# " line heading the fragment, a title the prompt never
+    asks for, which duplicates the card's own and is dropped, as is a line that
+    is only a Markdown code fence. A line holding a block tag anywhere is left
+    alone, since wrapping it would nest blocks.
+
+    A line starting with punctuation is left alone: that is the tail of a
+    sentence after a stray </p>, which `_drop_stray_paragraph_ends()` joins
+    back. That pass must therefore run after this one -- before it, a bare line
+    after a </p> would read as such a tail and lose the paragraph end.
+    """
+    depth = 0
+    out: list[str] = []
+    seen_content = False
+    for line in html.split("\n"):
+        text = line.strip()
+        if depth == 0 and text:
+            md = _MD_HEADING_RE.fullmatch(text)
+            if md:
+                if not seen_content and len(md["hashes"]) == 1:
+                    continue
+                line = f"<h3>{md['text']}</h3>"
+            elif _FENCE_LINE_RE.fullmatch(text):
+                continue
+            elif (not _STRUCTURAL_START_RE.search(text)
+                  and text[0] not in ".,;:!?)"):
+                line = f"<p>{text}</p>"
+        if text:
+            seen_content = True
+        for m in _TEXT_BLOCK_RE.finditer(line):
+            depth = max(0, depth - 1) if m["close"] else depth + 1
+        out.append(line)
+    return "\n".join(out).lstrip("\n")
+
+
 def repair_summary_html(html: str, video_id: str | None = None) -> str:
     """Run every purely textual repair over a summary fragment. No API calls.
 
@@ -307,7 +366,8 @@ def repair_summary_html(html: str, video_id: str | None = None) -> str:
     they swallowed is still inside an attribute value and invisible to every
     pass below; the same holds for a tag that never reaches its '>'. Anchors
     the model left without a label then get one from their href. Timestamp links come next (that pass consumes the wrong closing
-    tags), then headings closed with </p>, stray paragraph ends after that, and deduplication last —
+    tags), then headings closed with </p>, then text left outside any block is
+    wrapped in <p>, stray paragraph ends after that, and deduplication last —
     its block regex would otherwise stop at a stray </p> and miss duplicate
     links in the rest of the paragraph.
     """
@@ -323,8 +383,10 @@ def repair_summary_html(html: str, video_id: str | None = None) -> str:
         anchored = _link_bare_markers(_fix_video_ids(anchored, video_id), video_id)
     return _dedup_timestamps(
         _drop_stray_paragraph_ends(
-            _fix_heading_closers(
-                _fix_timestamp_links(anchored)
+            _wrap_bare_paragraphs(
+                _fix_heading_closers(
+                    _fix_timestamp_links(anchored)
+                )
             )
         )
     )
