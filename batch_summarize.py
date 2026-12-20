@@ -212,7 +212,8 @@ def collect_finished(now: datetime, dry_run: bool = False) -> int:
                 if row is None:
                     raise ValueError("no result for this request")
                 content, finish = _row_completion(row)
-                html, tags = openrouter.finish_batch_summary(vid, transcript, content, finish)
+                html, tags = openrouter.finish_batch_summary(vid, transcript, content, finish,
+                                                             title=video["title"])
             except (openrouter.SummaryRejected, ValueError) as exc:
                 print(f"  [warn] {vid}: batch answer unusable ({exc}), summarizing synchronously",
                       file=sys.stderr)

@@ -38,6 +38,9 @@ def fallback_model() -> str | None:
 
 SYSTEM_PROMPT = f"""You are an assistant that summarizes YouTube videos based on their transcripts.
 Always write the summary in {_summary_lang}, regardless of the transcript language.
+Every word is {_summary_lang}: never let a Chinese, Japanese or Korean word or character slip
+into a sentence, not even half of a compound word. A name in another script is written as
+the transcript writes it.
 Structure your response in clean HTML using these elements only (no full document tags):
 - <h3> for section headings
 - <p> for paragraphs
@@ -474,6 +477,22 @@ def _validate_summary(html: str, finish_reason: str | None) -> None:
         )
 
 
+# Chinese, Japanese and Korean script. GLM-5.3-Flash dropped such words into
+# 7 of its first 57 German summaries ("zur生存sbedingung", "的开发者").
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+")
+
+
+def _foreign_script(html: str, source: str) -> list[str]:
+    """CJK runs in the summary text whose characters the source never contains.
+
+    A Japanese channel's names and titles are in the transcript, so they pass;
+    a Chinese word the model slipped into a German sentence does not.
+    """
+    allowed = set("".join(_CJK_RE.findall(source)))
+    text = re.sub(r"<[^>]+>", "", html)
+    return [run for run in _CJK_RE.findall(text) if not set(run) <= allowed]
+
+
 def _clean_response(content: str) -> tuple[str, list[str]]:
     """Turn a raw model response into (summary_html, tags).
 
@@ -815,6 +834,19 @@ def summarize_video(
     budget = _output_budget(duration)
     html, raw_tags = _final_pass(client, model, user_message, max_tokens=budget,
                                  reasoning_effort=reasoning_effort, video_id=video_id)
+    source = f"{title}\n{transcript}"
+    foreign = _foreign_script(html, source)
+    if foreign:
+        # Random again, like the past-the-end links: one more run, and only a
+        # clean one is kept. A second slip rejects the summary, which sends
+        # summarize_with_fallback() to the fallback model.
+        print(f"  [warn] foreign script in the summary ({', '.join(foreign[:3])}), retrying once",
+              file=sys.stderr)
+        html, raw_tags = _final_pass(client, model, user_message, max_tokens=budget,
+                                     reasoning_effort=reasoning_effort, video_id=video_id)
+        foreign = _foreign_script(html, source)
+        if foreign:
+            raise SummaryRejected(f"foreign script in the summary: {', '.join(foreign[:3])}")
     late = _links_past_end(html, duration)
     if late:
         # Sampling is random: a second run of the same input mostly keeps to the
@@ -917,6 +949,7 @@ def batch_request_body(
 
 def finish_batch_summary(
     video_id: str, transcript: str, content: str | None, finish_reason: str | None,
+    title: str = "",
 ) -> tuple[str, list[str]]:
     """A batch result turned into what summarize_video() returns: (html, tags).
 
@@ -926,6 +959,9 @@ def finish_batch_summary(
     Raises SummaryRejected / ValueError like the sync path.
     """
     html, raw_tags = _finish_final(content, finish_reason, video_id)
+    foreign = _foreign_script(html, f"{title}\n{transcript}")
+    if foreign:
+        raise SummaryRejected(f"foreign script in the summary: {', '.join(foreign[:3])}")
     duration = _transcript_duration(_normalize_markers(transcript))
     kept_tags, rejected_tags = tag_vocab.canonicalize(raw_tags)
     tag_vocab.record_candidates(rejected_tags)
