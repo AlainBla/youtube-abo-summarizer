@@ -4,6 +4,7 @@ import os
 import json
 import re
 import sys
+import unicodedata
 from openai import APIError, OpenAI
 from dotenv import load_dotenv
 
@@ -38,8 +39,9 @@ def fallback_model() -> str | None:
 
 SYSTEM_PROMPT = f"""You are an assistant that summarizes YouTube videos based on their transcripts.
 Always write the summary in {_summary_lang}, regardless of the transcript language.
-Every word is {_summary_lang}: never let a Chinese, Japanese or Korean word or character slip
-into a sentence, not even half of a compound word. A name in another script is written as
+Every word is {_summary_lang}: never let a word or character from another script (Chinese,
+Japanese, Korean, Arabic, Persian, Cyrillic, Devanagari or any other) slip into a sentence,
+not even half of a compound word. A name in another script is written as
 the transcript writes it.
 Structure your response in clean HTML using these elements only (no full document tags):
 - <h3> for section headings
@@ -477,20 +479,47 @@ def _validate_summary(html: str, finish_reason: str | None) -> None:
         )
 
 
-# Chinese, Japanese and Korean script. GLM-5.3-Flash dropped such words into
-# 7 of its first 57 German summaries ("zur生存sbedingung", "的开发者").
-_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+")
+# Letters a German or English summary may carry: Latin (with its extensions,
+# ligatures such as "ﬁ", sub- and superscripts, modifier letters such as the
+# okina in "Hawaiʻi"), Greek, and letterlike symbols. Any other letter is a
+# slip unless the source has it -- GLM-5.3-Flash wrote "zur生存sbedingung" into
+# 7 of its first 57 summaries, Gemma "Logistikزيدkrieg" and "Geldпечаkens",
+# Mistral the Persian "خواهند".
+_OWN_SCRIPT_RANGES = (
+    (0x0000, 0x024F), (0x0250, 0x02FF), (0x0300, 0x036F), (0x0370, 0x03FF),
+    (0x1AB0, 0x1AFF), (0x1D00, 0x1DBF), (0x1DC0, 0x1DFF), (0x20D0, 0x20FF), (0xFE20, 0xFE2F),
+    (0x1E00, 0x1EFF), (0x1F00, 0x1FFF), (0x2070, 0x209F), (0x2100, 0x214F),
+    (0x2C60, 0x2C7F), (0xA720, 0xA7FF), (0xFB00, 0xFB06),
+)
+
+
+def _is_foreign_letter(ch: str) -> bool:
+    # Marks too: a Devanagari or Arabic vowel sign is a mark, not a letter.
+    if unicodedata.category(ch)[0] not in "LM":
+        return False
+    o = ord(ch)
+    return not any(lo <= o <= hi for lo, hi in _OWN_SCRIPT_RANGES)
 
 
 def _foreign_script(html: str, source: str) -> list[str]:
-    """CJK runs in the summary text whose characters the source never contains.
+    """Runs of foreign-script letters in the summary text that the source lacks.
 
     A Japanese channel's names and titles are in the transcript, so they pass;
-    a Chinese word the model slipped into a German sentence does not.
+    a Chinese, Arabic or Cyrillic syllable slipped into a German word does not.
     """
-    allowed = set("".join(_CJK_RE.findall(source)))
+    allowed = {ch for ch in source if _is_foreign_letter(ch)}
     text = re.sub(r"<[^>]+>", "", html)
-    return [run for run in _CJK_RE.findall(text) if not set(run) <= allowed]
+    runs, current = [], ""
+    for ch in text:
+        if _is_foreign_letter(ch):
+            current += ch
+            continue
+        if current:
+            runs.append(current)
+            current = ""
+    if current:
+        runs.append(current)
+    return [run for run in runs if not set(run) <= allowed]
 
 
 def _clean_response(content: str) -> tuple[str, list[str]]:

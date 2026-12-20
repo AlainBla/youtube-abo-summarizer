@@ -24,6 +24,24 @@ def test_a_chinese_word_in_german_text_is_found():
     assert openrouter._foreign_script(CLEAN, TRANSCRIPT) == []
 
 
+@pytest.mark.parametrize("word, run", [
+    ("Logistikزيدkrieg", "زيد"),          # Gemma, Arabic
+    ("Geldпечаkens", "печа"),             # Gemma, Cyrillic
+    ("Puzzle-Spielen خواهند Brian", "خواهند"),  # Mistral, Persian
+    ("Energie 저장ung", "저장"),            # Gemma, Hangul
+    ("Immobilienडील", "डील"),             # Gemma, Devanagari
+])
+def test_other_scripts_are_found_too(word, run):
+    assert openrouter._foreign_script(f"<p>{word}</p>", TRANSCRIPT) == [run]
+
+
+@pytest.mark.parametrize("text", [
+    "Efﬁzienz", "Li₂Fe₁₋ₓAlₓS₂", "Hawaiʻi", "α-Strahlung und Ω", "Café, Łódź, Ærø", "5\u202f000 ft",
+])
+def test_latin_extras_and_greek_pass(text):
+    assert openrouter._foreign_script(f"<p>{text}</p>", TRANSCRIPT) == []
+
+
 def test_script_the_source_contains_passes():
     html = "<p>Die Sendung 『ゲームセンターCX』 feiert Jubiläum.</p>"
     assert openrouter._foreign_script(html, "Titel: ゲームセンターCX DVD-BOX") == []
@@ -74,4 +92,4 @@ def test_a_batch_answer_with_a_slip_is_rejected():
 
 
 def test_the_prompt_forbids_it():
-    assert "never let a Chinese, Japanese or Korean word" in openrouter.SYSTEM_PROMPT
+    assert "never let a word or character from another script" in openrouter.SYSTEM_PROMPT
