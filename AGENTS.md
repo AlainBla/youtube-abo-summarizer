@@ -14,7 +14,8 @@ report.py               # report-phase CLI
 export.py               # export-archive CLI
 ebook.py                # EPUB ebook CLI
 epub_builder.py         # EPUB 3 archive builder (used by ebook.py)
-repair.py               # gap-repair CLI
+repair.py               # gap-repair CLI (--days/--exclude-channel for backfill.sh)
+backfill.sh             # nightly retry of missing transcripts (last 7 days)
 whisper_collect.py      # Whisper loop for caption-less channels (WHISPER_CHANNELS)
 whisper_transcribe.py   # audio download, ffmpeg split, OpenRouter speech-to-text
 recover_from_export.py  # restore store entries from an exported HTML file

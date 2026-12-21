@@ -16,6 +16,7 @@ yt.html
 __pycache__/
 *.pyc
 cron.log
+backfill.log
 claude_session.sh
 clause_session.sh
 channels.txt

@@ -665,6 +665,8 @@ python repair.py --fix-links
 | Flag | Description |
 |---|---|
 | `--video ID,ID,...` | Restrict to specific video IDs (comma-separated) |
+| `--days N` | Only videos published within the last N days |
+| `--exclude-channel ID,...` | Leave these channels out (comma-separated channel IDs) |
 | `--force-summarize` | Re-summarize even if a summary already exists; also re-generates tags |
 | `--fix-links` | Repair broken markup in stored summaries: summaries stored as a JSON object, unclosed hrefs and tags that swallow whole sentences, anchors left open so a sentence renders as a link, links showing a period instead of their timestamp, wrong `t=` offsets, anchors the model left open, missing `ts-link` class, headings left open (closed with `</p>` or a garbled tag, so the next paragraph renders inside the heading, in capitals), running text left outside any paragraph (and a Markdown title on top), `</p>` tags closed mid-sentence, links pointing past the end of the stored transcript. No LLM calls — back up `data/summaries/` first, the rewrite is in place |
 | `--model MODEL_ID` | Override the model from `LLM_MODEL` / `OPENROUTER_MODEL` |
@@ -672,7 +674,7 @@ python repair.py --fix-links
 | `--fill-durations` | Look up the duration of every stored video that has none (rows restored from an export, live streams collected while running): yt-dlp first, then one batched YouTube API call per 50. No LLM calls |
 | `--remap-tags` | Rewrite stored tags through the controlled vocabulary in `tags.py` and `tag_aliases.json`. No LLM calls — back up `data/videos.db` first, the rewrite is in place |
 
-`country_blocked` videos are never re-fetched (permanent restriction).
+`country_blocked` videos are never re-fetched (permanent restriction), and `whisper_failed` ones only when named with `--video`, so the marker that keeps the Whisper loop off them survives.
 
 To backfill tags on videos summarized before tag support was added, run `python repair.py --force-summarize`.
 
@@ -701,6 +703,9 @@ Recommended crontab setup:
 # Collect every 30 minutes
 */30 * * * *  /path/to/collect.sh >> /path/to/cron.log 2>&1
 
+# Retry missing transcripts of the last 7 days, once a night
+17 3 * * *    /path/to/backfill.sh
+
 # Send a 6-hour digest
 0 */6 * * *   /path/to/run_6hours.sh >> /path/to/cron.log 2>&1
 
@@ -711,6 +716,7 @@ Recommended crontab setup:
 | Script | Purpose |
 |---|---|
 | `collect.sh` | Runs `collect.py --auth`, then `whisper_collect.py`, then `batch_summarize.py`; re-exports the archive as soon as new videos were stored (the personal pair when `EXPORT_USER` is set in `cron.env`); schedule this frequently |
+| `backfill.sh` | Once a night: retries missing transcripts of videos published within `BACKFILL_DAYS` (default 7) through `repair.py --days`, leaving out the channels in `BACKFILL_EXCLUDE_CHANNELS`, and re-exports the archive when a summary was written; logs to `backfill.log`. Captions often appear hours or days after the release |
 | `run_6hours.sh` | Renders and emails a 6-hour digest via `report.py` |
 | `run_12hours.sh` | Renders and emails a 12-hour digest via `report.py` |
 | `run_daily.sh` | Renders and emails a 24-hour digest via `report.py` |
@@ -731,13 +737,16 @@ next to them and fill it in:
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `EXPORT_OUTPUT` | `collect.sh`, `ingest_worker.sh` | Where the archive is written; must be the file the web server serves, because the export bakes its basename into the page as the update-manifest URL. Default: `<repo>/yt.html` |
-| `SYNC_URL` | `collect.sh`, `ingest_worker.sh` | Sync server base URL embedded into the archive. Leave it unset and the export drops the sync UI entirely — no login, no account display, no ingest button; the scripts log a warning in that case |
-| `EXPORT_USER` | `collect.sh`, `ingest_worker.sh` | Sync account whose personal view `EXPORT_OUTPUT` becomes (unread + recently added read + bookmarked), with the unfiltered archive written beside it as `<name>.full.html`. Unset: one unfiltered archive, as before |
-| `EXPORT_READ_DAYS` | `collect.sh`, `ingest_worker.sh` | How long a read video stays in that personal view after it entered the store; bookmarks ignore it. Default: `30` |
+| `EXPORT_OUTPUT` | `collect.sh`, `ingest_worker.sh`, `backfill.sh` | Where the archive is written; must be the file the web server serves, because the export bakes its basename into the page as the update-manifest URL. Default: `<repo>/yt.html` |
+| `SYNC_URL` | `collect.sh`, `ingest_worker.sh`, `backfill.sh` | Sync server base URL embedded into the archive. Leave it unset and the export drops the sync UI entirely — no login, no account display, no ingest button; the scripts log a warning in that case |
+| `EXPORT_USER` | `collect.sh`, `ingest_worker.sh`, `backfill.sh` | Sync account whose personal view `EXPORT_OUTPUT` becomes (unread + recently added read + bookmarked), with the unfiltered archive written beside it as `<name>.full.html`. Unset: one unfiltered archive, as before |
+| `EXPORT_READ_DAYS` | `collect.sh`, `ingest_worker.sh`, `backfill.sh` | How long a read video stays in that personal view after it entered the store; bookmarks ignore it. Default: `30` |
 | `DIGEST_TO` | `run_*.sh` | Recipient of the digest mails; the scripts abort when it is unset |
 | `CHANNELS_FILE` | `collect.sh` | Channel list used when OAuth is unusable: one `UC...` ID per line, `#` comments at column 0 only. Default: `<repo>/channels.txt`, which is gitignored — put it on the host by hand |
 | `COLLECT_TIMEOUT` | `collect.sh` | Upper bound per collect run, any `timeout` duration. Default: `30m`. Raise it while a large backlog is being worked off |
+| `BACKFILL_DAYS` | `backfill.sh` | How many days back missing transcripts are retried. Default: `7` |
+| `BACKFILL_EXCLUDE_CHANNELS` | `backfill.sh` | Channel IDs (comma-separated) the nightly retry leaves out. Default: none |
+| `BACKFILL_TIMEOUT` | `backfill.sh` | Upper bound for the nightly retry. Default: `60m` |
 
 The scripts source `cron.env`, so an assignment there wins over a variable set in the crontab line.
 

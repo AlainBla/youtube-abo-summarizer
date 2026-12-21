@@ -44,7 +44,7 @@ def test_both_export_invocations_honour_the_personal_export():
     """collect.sh and ingest_worker.sh write the same file. If only one of them
     passes --user, the first ingest after a collect run silently replaces the
     personal page with the full archive."""
-    for name in ("collect.sh", "ingest_worker.sh"):
+    for name in ("collect.sh", "ingest_worker.sh", "backfill.sh"):
         sh = _read(name)
         assert 'EXPORT_USER="${EXPORT_USER:-}"' in sh, f"{name} does not read EXPORT_USER"
         export_line = [ln for ln in sh.splitlines() if "export.py" in ln or '"$EXPORT"' in ln][-1]
@@ -81,7 +81,7 @@ def test_both_export_scripts_warn_when_sync_url_is_unset():
     """A missing SYNC_URL costs the archive its entire sync UI -- login,
     account display and the ingest button all vanish -- and the export
     otherwise succeeds without a word. It has to say so in the log."""
-    for name in ("collect.sh", "ingest_worker.sh"):
+    for name in ("collect.sh", "ingest_worker.sh", "backfill.sh"):
         sh = _read(name)
         assert 'if [ -z "$SYNC_URL" ]' in sh, name
         assert "WARNING: SYNC_URL is unset" in sh, name
@@ -147,3 +147,19 @@ def test_ingest_worker_falls_back_to_whisper_for_a_queued_video():
     assert "|| wrc=$?" in line
     # Only after a successful collect run: the video must be in the store.
     assert sh.index("success=1") < sh.index(line)
+
+
+def test_backfill_sh_exports_only_on_the_new_videos_code():
+    sh = _read("backfill.sh")
+    export_line = [ln for ln in sh.splitlines() if "export.py" in ln][0]
+    gate = sh[: sh.index(export_line)]
+    assert "EXIT_NEW_VIDEOS=10" in gate
+    assert '-eq "$EXIT_NEW_VIDEOS"' in gate
+
+
+def test_backfill_sh_bounds_repair_and_passes_window_and_exclusions():
+    sh = _read("backfill.sh")
+    repair_line = [ln for ln in sh.splitlines() if "repair.py" in ln and "python" in ln][0]
+    assert "timeout -k" in repair_line and "|| rc=$?" in sh.split(repair_line)[1].splitlines()[1]
+    assert '--days "$BACKFILL_DAYS"' in repair_line
+    assert "exclude_args" in sh.split(repair_line)[1].splitlines()[1]

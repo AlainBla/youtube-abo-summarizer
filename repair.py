@@ -21,6 +21,9 @@ Usage:
   # Re-summarize all videos that have a transcript (fresh run with new model)
   python repair.py --force-summarize
 
+  # Nightly backfill: missing transcripts of the last 7 days, one channel left out
+  python repair.py --days 7 --exclude-channel UCskip
+
   # Repair broken markup in stored summaries: timestamp links, stray </p> (no LLM calls)
   python repair.py --fix-links --dry-run
   python repair.py --fix-links
@@ -40,6 +43,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 
@@ -83,6 +87,19 @@ def parse_args():
         "--video",
         metavar="ID,ID,...",
         help="Comma-separated list of video IDs to limit repairs to.",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        metavar="N",
+        default=None,
+        help="Only videos published within the last N days.",
+    )
+    parser.add_argument(
+        "--exclude-channel",
+        metavar="ID,ID,...",
+        default=None,
+        help="Comma-separated channel IDs to leave out.",
     )
     parser.add_argument(
         "--force-summarize",
@@ -279,6 +296,33 @@ def fill_durations(entries, dry_run: bool, no_proxy: bool = False, get_service=_
     return len(found)
 
 
+def select_entries(entries, days: int | None = None, exclude_channels=(),
+                   now: datetime | None = None):
+    """Entries published within the last `days` days and not on an excluded
+    channel. An entry whose publication date is missing or unreadable is kept
+    by a day window rather than silently dropped -- it is rare, and a repair
+    run that skips it would never say why.
+    """
+    excluded = {c.strip() for c in exclude_channels if c.strip()}
+    if excluded:
+        entries = [e for e in entries if e.get("channel_id") not in excluded]
+    if days is None:
+        return entries
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    kept = []
+    for e in entries:
+        try:
+            published = datetime.fromisoformat((e.get("published_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            kept.append(e)
+            continue
+        if published.tzinfo is None:
+            published = published.replace(tzinfo=timezone.utc)
+        if published >= cutoff:
+            kept.append(e)
+    return kept
+
+
 def main():
     args = parse_args()
     if not (args.fix_links or args.remap_tags or args.fill_durations):
@@ -294,6 +338,10 @@ def main():
         not_found = video_filter - {e["video_id"] for e in entries}
         for vid_id in sorted(not_found):
             print(f"Warning: {vid_id} not found in store, skipping.")
+
+    days = getattr(args, "days", None)
+    exclude = (getattr(args, "exclude_channel", None) or "").split(",")
+    entries = select_entries(entries, days, exclude)
 
     if not entries:
         print("No videos to process.")
@@ -340,8 +388,12 @@ def main():
         s_exists  = entry["summary"] is not None
         t_error   = entry.get("transcript_error")
 
-        # country_blocked is a permanent restriction — never re-fetch
-        needs_transcript = not t_exists and t_error != "country_blocked"
+        # country_blocked is a permanent restriction — never re-fetch. A
+        # whisper_failed marker keeps whisper_collect.py from paying for that
+        # audio again; a caption re-fetch would overwrite it with
+        # "unavailable", so only a run that names the video (--video) tries.
+        needs_transcript = (not t_exists and t_error != "country_blocked"
+                            and (t_error != "whisper_failed" or video_filter is not None))
         needs_summary    = not s_exists or args.force_summarize
 
         if not needs_transcript and not needs_summary:
