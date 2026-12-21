@@ -351,6 +351,19 @@ def _wrap_bare_paragraphs(html: str) -> str:
     return "\n".join(out).lstrip("\n")
 
 
+# "< a href=...>" or "< /a>": a tag with whitespace after its "<" is no tag
+# to the browser, which prints it as text (HBhfMNewip8: every timestamp link
+# shown as raw markup). Only names the summary format uses, and only when the
+# rest reaches its ">" without another "<" -- "x < y" in a sentence stays.
+_SPACED_TAG_RE = re.compile(
+    r"<\s+(?=/?(?:a|p|h[1-6]|ul|ol|li|em|strong|b|i|br)\b[^<>]*>)", re.IGNORECASE)
+
+
+def _close_spaced_tags(html: str) -> str:
+    """Remove the whitespace between "<" and a tag name."""
+    return _SPACED_TAG_RE.sub("<", html)
+
+
 def repair_summary_html(html: str, video_id: str | None = None) -> str:
     """Run every purely textual repair over a summary fragment. No API calls.
 
@@ -364,14 +377,15 @@ def repair_summary_html(html: str, video_id: str | None = None) -> str:
     newlines would otherwise look like text to the paragraph pass), then anchors
     whose href the model never closed are rebuilt — until they are, the text
     they swallowed is still inside an attribute value and invisible to every
-    pass below; the same holds for a tag that never reaches its '>'. Anchors
+    pass below; the same holds for a tag that never reaches its '>'. Before
+    all of them, "< a" loses its space, or no pass would see the tag at all. Anchors
     the model left without a label then get one from their href. Timestamp links come next (that pass consumes the wrong closing
     tags), then headings closed with </p>, then text left outside any block is
     wrapped in <p>, stray paragraph ends after that, and deduplication last —
     its block regex would otherwise stop at a stray </p> and miss duplicate
     links in the rest of the paragraph.
     """
-    unwrapped = _unwrap_json_response(html)
+    unwrapped = _close_spaced_tags(_unwrap_json_response(html))
     anchored = renderer._relabel_unlabelled_ts_links(
         renderer._close_labelless_ts_links(
             renderer._close_unterminated_ts_tags(
