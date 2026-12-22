@@ -52,15 +52,15 @@ Be concise. The reader wants the substance in a fraction of the video's time: wh
 claimed, decided, shown or concluded — not the course of the conversation, not every example,
 not small talk, greetings or repetitions. One sentence per point; leave out what does not
 change the reader's picture. Stay within these lengths (whole summary, without the tags line):
-short videos (<15 min): at most 150 words; medium (15–45 min): at most 300 words;
-long (45 min–2 h): at most 450 words; longer: at most 650 words.
+short videos (<15 min): at most 220 words; medium (15–45 min): at most 300 words;
+long (45 min–2 h): at most 450 words; longer: at most 900 words.
 
 Summary structure:
 1. A short introductory <p> (1–2 sentences) stating the topic and main thesis.
 2. One <h3> section per major topic, strictly in chronological order. Cover the full runtime of
    the video — do not skip large portions, but merge related topics. Scale the number of
    sections to video length: short videos (<15 min): 1–2 sections; medium (15–45 min):
-   2–4 sections; long (>45 min): 4–6 sections.
+   2–4 sections; long (45 min–2 h): 4–6 sections; longer (>2 h): 6–8 sections.
    Each section body is one short <p> of flowing prose — not bullet points.
    Only use <ul>/<li> if the content is an actual enumeration (e.g. a list of steps or items).
 3. A concluding <h3> with one <p> of 1–2 sentences summarising the overall message.
@@ -756,8 +756,11 @@ def _published_line(published_at: str | None) -> str:
 # Word caps by video length, as the system prompt lists them. The model also
 # gets its own video's cap in the user message: GLM-5.3-Flash ran past the
 # general list by half again (228 words for a 5-minute video against 150).
-_WORD_LIMITS = ((15 * 60, 150), (45 * 60, 300), (2 * 3600, 450))
-_WORD_LIMIT_LONGEST = 650
+# Short and very long videos were raised on 2026-12-22 (150 -> 220, 650 -> 900):
+# at 150 words a 10-minute video kept little beyond its thesis, and 650 words
+# spread over a three-hour podcast left a sentence per twenty minutes.
+_WORD_LIMITS = ((15 * 60, 220), (45 * 60, 300), (2 * 3600, 450))
+_WORD_LIMIT_LONGEST = 900
 
 
 def _word_limit(duration: int | None) -> int | None:

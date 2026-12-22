@@ -201,7 +201,7 @@ def test_the_chunk_pass_skips_advertising_too():
 def test_the_prompt_sets_word_limits_by_length():
     p = openrouter.SYSTEM_PROMPT
     assert "Be concise." in p
-    for limit in ("at most 150 words", "at most 300 words", "at most 450 words", "at most 650 words"):
+    for limit in ("at most 220 words", "at most 300 words", "at most 450 words", "at most 900 words"):
         assert limit in p
 
 
@@ -211,13 +211,13 @@ def test_the_prompt_still_demands_full_coverage():
 
 def test_each_video_gets_its_own_word_limit():
     t = "[0:00] a\n[9:59] b"
-    assert "Length limit: at most 150 words" in openrouter._build_user_message("v", "T", t)
+    assert "Length limit: at most 220 words" in openrouter._build_user_message("v", "T", t)
     t = "[0:00] a\n[30:00] b"
     assert "Length limit: at most 300 words" in openrouter._build_user_message("v", "T", t)
     t = "[0:00] a\n[1:30:00] b"
     assert "Length limit: at most 450 words" in openrouter._build_user_message("v", "T", t)
     t = "[0:00] a\n[3:00:00] b"
-    assert "Length limit: at most 650 words" in openrouter._build_user_message("v", "T", t)
+    assert "Length limit: at most 900 words" in openrouter._build_user_message("v", "T", t)
 
 
 def test_no_duration_no_limit_line():
@@ -226,4 +226,4 @@ def test_no_duration_no_limit_line():
 
 def test_the_synthesis_pass_gets_the_limit_too():
     msg = openrouter._build_synthesis_message("v", "T", "[0:00] a\n[3:00:00] b", ["x"])
-    assert "Length limit: at most 650 words" in msg
+    assert "Length limit: at most 900 words" in msg
