@@ -131,7 +131,7 @@ def main():
     since = datetime.now(tz=timezone.utc) - timedelta(hours=args.hours)
     output_path = args.output or f"summary_{datetime.now().strftime('%Y-%m-%d_%H-%M')}.html"
 
-    entries = store.get_videos_since(since)
+    entries = store.without_members_only(store.get_videos_since(since))
 
     if not entries:
         print(f"No videos in store published in the last {args.hours} hour(s).")

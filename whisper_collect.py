@@ -65,7 +65,7 @@ def select_videos(entries, channels: set[str] | None, has_transcript, retry: boo
             continue
         if only is not None and e["video_id"] not in only:
             continue
-        if e.get("transcript_error") == "country_blocked":
+        if e.get("transcript_error") in ("country_blocked", "members_only"):
             continue
         if e.get("transcript_error") == FAILED and not retry:
             continue

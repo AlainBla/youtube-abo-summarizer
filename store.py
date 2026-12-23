@@ -20,6 +20,16 @@ DB_PATH = DATA_DIR / "videos.db"
 TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
 SUMMARIES_DIR = DATA_DIR / "summaries"
 
+# transcript_error of a video only the channel's members can watch
+# (transcripts.MEMBERS_ONLY). The row stays, so no run fetches it again, but
+# no export, report or book shows it: there is nothing to read and never will be.
+MEMBERS_ONLY = "members_only"
+
+
+def without_members_only(entries: list[dict]) -> list[dict]:
+    """The entries minus members-only videos."""
+    return [e for e in entries if e.get("transcript_error") != MEMBERS_ONLY]
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS videos (
     video_id        TEXT PRIMARY KEY,

@@ -181,6 +181,9 @@ def _fetch_original(api: YouTubeTranscriptApi, video_id: str) -> tuple[str | Non
         reason_lower = (e.reason or "").lower()
         if any(kw in reason_lower for kw in ("country", "region")):
             return None, None, "country_blocked"
+        if is_members_only_reason(reason_lower):
+            print(f"    [INFO] Nur für Kanalmitglieder (members_only) für video_id={video_id}.")
+            return None, None, MEMBERS_ONLY
         print(f"    [INFO] Video nicht abspielbar für video_id={video_id}: {e}")
         return None, None, "unavailable"
     except CouldNotRetrieveTranscript as e:
@@ -189,6 +192,20 @@ def _fetch_original(api: YouTubeTranscriptApi, video_id: str) -> tuple[str | Non
     except (requests.exceptions.ProxyError, requests.exceptions.ConnectionError) as e:
         print(f"    [ERROR] Proxy/Netzwerkfehler für video_id={video_id}: {e}")
         return None, None, "unavailable"
+
+
+# A video only the channel's paying members can watch: no caption track and no
+# audio is reachable for us, now or later. Such a video is stored with this
+# marker so no later run asks again, and every view of the store leaves it out
+# (store.without_members_only(); the same string as store.MEMBERS_ONLY).
+MEMBERS_ONLY = "members_only"
+_MEMBERS_ONLY_KEYWORDS = ("members-only", "members only", "join this channel")
+
+
+def is_members_only_reason(reason: str | None) -> bool:
+    """True when YouTube's "unplayable" reason says the video is members-only."""
+    reason_lower = (reason or "").lower()
+    return any(kw in reason_lower for kw in _MEMBERS_ONLY_KEYWORDS)
 
 
 def _fetch_manual(api: YouTubeTranscriptApi, video_id: str, preferred_langs: list[str]) -> tuple[str | None, str | None]:
@@ -239,7 +256,7 @@ def get_transcript(video_id: str) -> tuple[str | None, str | None, str | None]:
 
     Always returns the transcript in the video's original language.
     error_reason is None on success, otherwise one of:
-      "ip_blocked", "rate_limited", "unavailable", "country_blocked"
+      "ip_blocked", "rate_limited", "unavailable", "country_blocked", "members_only"
     """
     chain = proxies.proxy_chain()
     text, lang, reason = _fetch_original(_api_for(chain[0] if chain else None), video_id)

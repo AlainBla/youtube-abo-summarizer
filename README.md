@@ -674,7 +674,7 @@ python repair.py --fix-links
 | `--fill-durations` | Look up the duration of every stored video that has none (rows restored from an export, live streams collected while running): yt-dlp first, then one batched YouTube API call per 50. No LLM calls |
 | `--remap-tags` | Rewrite stored tags through the controlled vocabulary in `tags.py` and `tag_aliases.json`. No LLM calls — back up `data/videos.db` first, the rewrite is in place |
 
-`country_blocked` videos are never re-fetched (permanent restriction), and `whisper_failed` ones only when named with `--video`, so the marker that keeps the Whisper loop off them survives.
+`country_blocked` and `members_only` videos are never re-fetched (permanent restrictions; members-only videos are also left out of every export, report and ebook), and `whisper_failed` ones only when named with `--video`, so the marker that keeps the Whisper loop off them survives.
 
 To backfill tags on videos summarized before tag support was added, run `python repair.py --force-summarize`.
 

@@ -388,11 +388,11 @@ def main():
         s_exists  = entry["summary"] is not None
         t_error   = entry.get("transcript_error")
 
-        # country_blocked is a permanent restriction — never re-fetch. A
+        # country_blocked and members_only are permanent — never re-fetch. A
         # whisper_failed marker keeps whisper_collect.py from paying for that
         # audio again; a caption re-fetch would overwrite it with
         # "unavailable", so only a run that names the video (--video) tries.
-        needs_transcript = (not t_exists and t_error != "country_blocked"
+        needs_transcript = (not t_exists and t_error not in ("country_blocked", "members_only")
                             and (t_error != "whisper_failed" or video_filter is not None))
         needs_summary    = not s_exists or args.force_summarize
 

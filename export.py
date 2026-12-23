@@ -254,6 +254,8 @@ def main():
         entries = [e for e in entries if e["channel_id"] == args.channel]
         label += f", channel {args.channel}"
 
+    entries = store.without_members_only(entries)
+
     if not entries:
         print(f"No videos in store ({label}).")
         sys.exit(0)

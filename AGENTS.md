@@ -62,8 +62,8 @@ Generated at runtime (gitignored): `data/`, `last_run.json`, `*.html` output fil
 
 ### Transcripts
 - `get_transcript()` returns `(text: str | None, status: str | None)`
-- Status values: `None` (success), `"ip_blocked"`, `"rate_limited"`, `"country_blocked"`, `"unavailable"`
-- `country_blocked` only when the `VideoUnplayable` reason mentions "country"/"region"; other `VideoUnplayable` causes → `unavailable`
+- Status values: `None` (success), `"ip_blocked"`, `"rate_limited"`, `"country_blocked"`, `"members_only"`, `"unavailable"`
+- `country_blocked` only when the `VideoUnplayable` reason mentions "country"/"region"; `members_only` when it says "members-only"/"join this channel" (never re-fetched, filtered out of export/report/ebook via `store.without_members_only()`); other `VideoUnplayable` causes → `unavailable`
 - `requests.exceptions.ProxyError` / `ConnectionError` → `unavailable`
 - Proxy order: one chain from `proxies.proxy_chain()` — SOCKS (`SOCKS_PROXY_URL`) first, Webshare second. `SOCKS_PROXY_URL` is probed before use (TCP connect + SOCKS5 greeting, cached per process), so a configured-but-dead tunnel is skipped rather than tried. A missing PySocks is part of the same verdict — `requests` would raise `InvalidSchema` (a `ValueError`, uncaught in `_fetch_original`) on the first transcript fetch
 - `transcripts.py` has **no** direct-first step (unlike `feeds.py`/`ytdlp_meta.py`): the chain's first entry is the first attempt. On `ip_blocked` it works down the rest of the chain, then the country-pinned Webshare URL; on `country_blocked`, the country-pinned Webshare URL (`PROXY_FALLBACK_COUNTRY`, default `DE`). `_country_proxy_url()` refuses non-http schemes, so a SOCKS URL is never rewritten

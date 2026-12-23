@@ -233,6 +233,7 @@ def main():
         entries = store.get_videos_since(since, with_transcripts=False)
     else:
         entries = store.get_all_videos(with_transcripts=False)
+    entries = store.without_members_only(entries)
 
     video_ids = [v.strip() for v in args.videos.split(",")] if args.videos else None
     # Deliberately unlimited here: --limit is applied *after* the read filter

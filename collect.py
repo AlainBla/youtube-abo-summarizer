@@ -728,6 +728,10 @@ def main():
                 print(f"    Already in store with transcript and summary, skipping.")
                 continue
 
+            if existing and existing.get("transcript_error") == tr.MEMBERS_ONLY:
+                print("    Members-only video, skipping.")
+                continue
+
             # Fetch transcript only if not already stored
             lang = None
             manual = None
