@@ -3409,32 +3409,65 @@ function applyFiltersAndSort(page) {
   renderPage(typeof page === 'number' ? page : 1);
 }
 
-// Update the grid in place when the target slice is a subsequence of the cards
-// currently rendered (same relative order, only removals). Removing sibling nodes
-// does not reparent the survivors, so their <iframe> embeds keep playing. Returns
-// false when a full rebuild is required (reorder, new cards, or page change).
+// Plan an in-place grid update (pure, unit-tested). The cards already on the
+// page that stay must keep their relative order -- then the departed ones are
+// removed and the new ones inserted around them, and no survivor is ever moved
+// or re-parented, so a playing <iframe> embed keeps playing. Marking a card read
+// under the "unread" filter removes it and pulls the first card of the next page
+// up into this one: before, that new card made the update a full rebuild, and
+// the video playing in another card stopped and reloaded. Returns null when
+// a survivor would have to move (a reorder), else {remove, insert}: `insert`
+// lists [id, afterId] in slice order, afterId null meaning "before every card".
+function inPlacePlan(domIds, sliceIds) {
+  var inSlice = {};
+  sliceIds.forEach(function (id) { inSlice[id] = true; });
+  var inDom = {};
+  domIds.forEach(function (id) { inDom[id] = true; });
+  var keptDom = domIds.filter(function (id) { return inSlice[id]; });
+  var keptSlice = sliceIds.filter(function (id) { return inDom[id]; });
+  if (keptDom.join('\n') !== keptSlice.join('\n')) return null;
+  var insert = [];
+  var prev = null;
+  sliceIds.forEach(function (id) {
+    if (!inDom[id]) insert.push([id, prev]);
+    prev = id;
+  });
+  return {
+    remove: domIds.filter(function (id) { return !inSlice[id]; }),
+    insert: insert,
+    kept: keptDom,
+  };
+}
+
+// Apply inPlacePlan() to the grid. Returns false when a full rebuild is
+// required (no cards on the page yet, or a survivor would have to move).
 function renderPageInPlace(slice) {
   var grid = document.getElementById('grid');
   var cards = Array.prototype.slice.call(grid.querySelectorAll('.video-card'));
   if (!cards.length) return false;
 
-  var domIds = cards.map(function(c) { return c.getAttribute('data-video-id'); });
-  var sliceIds = slice.map(function(v) { return v.video_id; });
+  var byId = {};
+  cards.forEach(function (c) { byId[c.getAttribute('data-video-id')] = c; });
+  var videoById = {};
+  slice.forEach(function (v) { videoById[v.video_id] = v; });
+  var plan = inPlacePlan(Object.keys(byId).length === cards.length
+      ? cards.map(function (c) { return c.getAttribute('data-video-id'); })
+      : [],
+    slice.map(function (v) { return v.video_id; }));
+  if (!plan || !plan.kept.length) return false;  // nothing worth keeping
 
-  // Walk both ordered lists: slice must appear within domIds in the same order.
-  var i = 0;
-  for (var j = 0; j < domIds.length && i < sliceIds.length; j++) {
-    if (domIds[j] === sliceIds[i]) i++;
-  }
-  if (i !== sliceIds.length) return false;  // reorder or new cards — needs rebuild
-
-  var keep = {};
-  sliceIds.forEach(function(id) { keep[id] = true; });
-  cards.forEach(function(c) {
-    if (!keep[c.getAttribute('data-video-id')]) c.remove();
+  plan.remove.forEach(function (id) { byId[id].remove(); delete byId[id]; });
+  var first = byId[plan.kept[0]];
+  plan.insert.forEach(function (pair) {
+    var tpl = document.createElement('template');
+    tpl.innerHTML = buildCard(videoById[pair[0]]).trim();
+    var node = tpl.content.firstElementChild;
+    if (pair[1] === null) grid.insertBefore(node, first);
+    else byId[pair[1]].after(node);
+    byId[pair[0]] = node;
   });
   // Refresh mutable read/bookmark visuals on the survivors.
-  sliceIds.forEach(updateCardInPlace);
+  plan.kept.forEach(updateCardInPlace);
   return true;
 }
 
