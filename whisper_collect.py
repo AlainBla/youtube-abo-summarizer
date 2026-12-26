@@ -39,6 +39,7 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import openrouter
+import video_chapters
 import store
 import whisper_transcribe
 
@@ -100,7 +101,7 @@ def process(entry: dict, model: str, no_proxy: bool = False) -> bool:
     try:
         summary, tags, used_model = openrouter.summarize_with_fallback(
             vid, entry["title"], text, model, channel=entry.get("channel_title"),
-            published_at=entry.get("published_at"))
+            published_at=entry.get("published_at"), chapters=video_chapters.for_video(vid))
     except openrouter.SummaryRejected as e:
         print(f"    Summary rejected: {e} — transcript kept, repair.py can retry.")
         return True

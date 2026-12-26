@@ -35,6 +35,7 @@ from googleapiclient.errors import HttpError
 import state
 import store
 import transcripts as tr
+import video_chapters
 import openrouter
 import ytdlp_meta
 import feeds
@@ -556,7 +557,8 @@ def _process_single_video(get_service, video_id: str, model: str, now: datetime,
         try:
             summary, tags, used_model = openrouter.summarize_with_fallback(
                 vid_id, vid_title, llm_input, model, channel=channel_title,
-                published_at=video.get("published_at"))
+                published_at=video.get("published_at"),
+                chapters=video_chapters.for_video(vid_id, no_proxy=no_proxy))
         except openrouter.SummaryRejected as e:
             print(f"    Summary rejected: {e} — stored without summary.")
             summary, tags = None, None
@@ -776,7 +778,8 @@ def main():
                 try:
                     summary, tags, used_model = openrouter.summarize_with_fallback(
                         vid_id, vid_title, llm_input, model, channel=channel_title,
-                        published_at=video.get("published_at"))
+                        published_at=video.get("published_at"),
+                        chapters=video_chapters.for_video(vid_id, no_proxy=args.no_proxy))
                 except openrouter.SummaryRejected as e:
                     print(f"    Summary rejected: {e} — stored without summary.")
                     summary, tags = None, None

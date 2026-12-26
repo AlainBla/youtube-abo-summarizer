@@ -33,6 +33,7 @@ state.py                # last_run.json helpers
 send_mail.py            # standalone SMTP sender
 youtube_client.py       # YouTube Data API v3 wrapper
 ytdlp_meta.py           # quota-free single-video metadata via yt-dlp (ingest path)
+video_chapters.py       # chapter marks (yt-dlp) for the summary prompt, cached in data/chapters/
 feeds.py                # quota-free channel discovery via the YouTube RSS feed
 template.html.j2        # report template
 export.html.j2          # export archive template

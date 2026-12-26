@@ -156,7 +156,7 @@ def test_a_running_batch_is_left_alone(store, api):
 
 
 def _sync_ok(monkeypatch, calls):
-    def fake(vid, title, transcript, model, channel=None, published_at=None):
+    def fake(vid, title, transcript, model, channel=None, published_at=None, chapters=None):
         calls.append((vid, model))
         return "<p>sync</p>", ["Politik"], "fallback/model"
     monkeypatch.setattr(openrouter, "summarize_with_fallback", fake)

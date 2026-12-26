@@ -41,6 +41,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent / ".env")
 
 import openrouter  # noqa: E402
+import video_chapters  # noqa: E402
 import store  # noqa: E402
 
 EXIT_CONTENT_CHANGED = 10
@@ -147,7 +148,8 @@ def summarize_sync(video: dict, transcript: str) -> bool:
     try:
         html, tags, used = openrouter.summarize_with_fallback(
             video["video_id"], video["title"], transcript, _sync_model(),
-            channel=video.get("channel_title"), published_at=video.get("published_at"))
+            channel=video.get("channel_title"), published_at=video.get("published_at"),
+            chapters=video_chapters.for_video(video["video_id"]))
     except Exception as exc:  # noqa: BLE001 -- one video must not stop the run
         print(f"  [warn] {video['video_id']}: sync summary failed too ({exc})", file=sys.stderr)
         return False
@@ -249,7 +251,8 @@ def submit_new(model: str, now: datetime, dry_run: bool = False) -> int:
             continue
         body = openrouter.batch_request_body(
             vid, video["title"], transcript, channel=video.get("channel_title"),
-            published_at=video.get("published_at"), reasoning_effort=effort)
+            published_at=video.get("published_at"), reasoning_effort=effort,
+            chapters=video_chapters.for_video(vid))
         if body is None:
             print(f"  {vid}: transcript too long for one pass, summarizing synchronously")
             if not dry_run:

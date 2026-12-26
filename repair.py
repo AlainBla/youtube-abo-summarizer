@@ -48,6 +48,7 @@ from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 
 import openrouter
+import video_chapters
 import store
 import tags as tag_vocab
 import transcripts as tr
@@ -453,7 +454,8 @@ def main():
             try:
                 summary, tags, used_model = openrouter.summarize_with_fallback(
                     vid_id, vid_title, llm_input, model, channel=vid_channel,
-                    published_at=entry.get("published_at"))
+                    published_at=entry.get("published_at"),
+                    chapters=video_chapters.for_video(vid_id))
             except openrouter.SummaryRejected as e:
                 print(f"    Summary rejected: {e} — left unchanged.")
                 n_rejected += 1

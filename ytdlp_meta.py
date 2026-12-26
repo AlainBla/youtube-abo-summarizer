@@ -18,6 +18,7 @@ import subprocess
 import sys
 
 import proxies
+import video_chapters
 
 # A watch page fetch is a couple of requests; through a proxy it can crawl.
 # Generous, but bounded -- the ingest worker runs under cron every minute.
@@ -121,14 +122,10 @@ def _run(url: str, proxy: str | None) -> dict | None:
         return None
 
 
-def get_video_metadata(video_id: str, no_proxy: bool = False) -> dict | None:
-    """Metadata for one video, without spending API quota.
+def get_video_info(video_id: str, no_proxy: bool = False) -> dict | None:
+    """yt-dlp's raw info dict for one video, or None if no attempt produced one.
 
-    Tries a direct fetch first and then each proxy in proxies.proxy_chain() --
-    a reachable SOCKS tunnel before the metered Webshare proxy. Direct first
-    for the same reason feeds.py does it: the server's own IP is the one
-    YouTube blocks, but a working IP should not pay for a proxy. Returns None
-    if no attempt produced usable metadata.
+    Tries a direct fetch first and then each proxy in proxies.proxy_chain().
     """
     # The full watch URL, never the bare ID: IDs starting with "-" are read as
     # a flag by yt-dlp's own argument parser.
@@ -143,8 +140,24 @@ def get_video_metadata(video_id: str, no_proxy: bool = False) -> dict | None:
             file=sys.stderr,
         )
         info = _run(url, proxy)
+    return info or None
+
+
+def get_video_metadata(video_id: str, no_proxy: bool = False) -> dict | None:
+    """Metadata for one video, without spending API quota.
+
+    Tries a direct fetch first and then each proxy in proxies.proxy_chain() --
+    a reachable SOCKS tunnel before the metered Webshare proxy. Direct first
+    for the same reason feeds.py does it: the server's own IP is the one
+    YouTube blocks, but a working IP should not pay for a proxy. Returns None
+    if no attempt produced usable metadata.
+    """
+    info = get_video_info(video_id, no_proxy=no_proxy)
     if not info:
         return None
+    # The same run carries the chapter marks; caching them here spares the
+    # summary step a yt-dlp run of its own (video_chapters.for_video()).
+    video_chapters.save(video_id, video_chapters.parse(info))
 
     channel_id = info.get("channel_id")
     title = info.get("title")

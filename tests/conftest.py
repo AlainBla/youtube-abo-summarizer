@@ -43,3 +43,11 @@ def _clean_proxy_env(monkeypatch):
     proxies.reset_probe_cache()
     yield
     proxies.reset_probe_cache()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_chapters(monkeypatch, tmp_path):
+    """Chapter marks never touch data/ and never spawn yt-dlp in a test."""
+    import video_chapters
+    monkeypatch.setattr(video_chapters, "CHAPTERS_DIR", tmp_path / "chapters")
+    monkeypatch.setattr(video_chapters, "_fetch_info", lambda video_id, no_proxy: None)

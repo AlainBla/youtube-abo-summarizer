@@ -348,6 +348,8 @@ def _unlink_video_files(video_id: str) -> None:
         path.unlink(missing_ok=True)
     (TRANSCRIPTS_DIR / f"{video_id}.txt").unlink(missing_ok=True)
     (SUMMARIES_DIR / f"{video_id}.html").unlink(missing_ok=True)
+    # The chapter cache (video_chapters.py, which imports this module).
+    (DATA_DIR / "chapters" / f"{video_id}.json").unlink(missing_ok=True)
 
 
 def delete_videos(video_ids) -> int:

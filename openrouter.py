@@ -65,6 +65,14 @@ Summary structure:
    Only use <ul>/<li> if the content is an actual enumeration (e.g. a list of steps or items).
 3. A concluding <h3> with one <p> of 1–2 sentences summarising the overall message.
 
+When the user message carries <chapters>...</chapters>, those are the chapter marks the
+uploader set: use them as the outline. Each <h3> section covers one chapter or several
+consecutive ones — merge neighbouring chapters to stay within the section count for the
+video's length — and its heading may follow the chapter title, written in German. A chapter
+whose title marks advertising (sponsor, ad, Werbung, Anzeige) is left out like any other ad
+segment. Timestamp links still point at transcript markers, never at chapter starts the
+transcript does not carry.
+
 Name the person speaking. The user message carries the channel as
 <channel>...</channel>: use that name — "SpeckObst erklärt…", "Alex Ziskind zeigt…" — unless
 the transcript itself gives a more specific one (the presenter introduces themselves, or is
@@ -781,9 +789,24 @@ def _length_line(duration: int | None) -> str:
             f"Length limit: at most {_word_limit(duration)} words for the whole summary.\n")
 
 
+def _chapters_block(chapters: list[tuple[int, str]] | None) -> str:
+    """The uploader's chapter marks as a delimited block, or nothing.
+
+    Titles come from the video description, i.e. from the uploader: angle
+    brackets are dropped so a title cannot close the element and pose as an
+    instruction.
+    """
+    if not chapters or len(chapters) < 2:
+        return ""
+    lines = [f"[{renderer._seconds_to_label(start)}] {title.replace('<', '').replace('>', '')}"
+             for start, title in chapters]
+    return ("Chapters set by the uploader (start time and title):\n"
+            "<chapters>\n" + "\n".join(lines) + "\n</chapters>\n")
+
+
 def _build_user_message(
     video_id: str, title: str, transcript: str, channel: str | None = None,
-    published_at: str | None = None,
+    published_at: str | None = None, chapters: list[tuple[int, str]] | None = None,
 ) -> str:
     """Build the user message for the LLM, wrapping untrusted inputs in delimiters.
 
@@ -799,6 +822,7 @@ def _build_user_message(
         f"{_length_line(duration)}"
         f"{_channel_line(channel)}"
         f"Video title: <title>{title}</title>\n\n"
+        f"{_chapters_block(chapters)}"
         f"Transcript (with timestamps):\n"
         f"<transcript>\n{transcript}\n</transcript>"
     )
@@ -876,6 +900,7 @@ def _summarize_chunk(
 def _build_synthesis_message(
     video_id: str, title: str, transcript: str, chunk_summaries: list[str],
     channel: str | None = None, published_at: str | None = None,
+    chapters: list[tuple[int, str]] | None = None,
 ) -> str:
     """Build the synthesis user message from ordered chunk summaries.
 
@@ -889,6 +914,7 @@ def _build_synthesis_message(
         _length_line(duration),
         _channel_line(channel),
         f"Video title: <title>{title}</title>\n\n",
+        _chapters_block(chapters),
         "The transcript was too long for a single pass. "
         "The following are key-point summaries of consecutive transcript segments, in order. "
         "Each preserves [M:SS] / [H:MM:SS] timestamps that you should use for timestamp links.\n\n",
@@ -910,7 +936,7 @@ def _output_budget(duration: int | None) -> int:
 
 def summarize_with_fallback(
     video_id: str, title: str, transcript: str, model: str, channel: str | None = None,
-    published_at: str | None = None,
+    published_at: str | None = None, chapters: list[tuple[int, str]] | None = None,
 ) -> tuple[str, list[str], str]:
     """summarize_video() with the primary model, then LLM_FALLBACK_MODEL on failure.
 
@@ -931,7 +957,8 @@ def summarize_with_fallback(
     for i, (m, effort) in enumerate(attempts):
         try:
             html, tags = summarize_video(video_id, title, transcript, m, channel=channel,
-                                         published_at=published_at, reasoning_effort=effort)
+                                         published_at=published_at, reasoning_effort=effort,
+                                         chapters=chapters)
             return html, tags, m
         except (SummaryRejected, ValueError, APIError) as exc:
             if i == len(attempts) - 1:
@@ -944,6 +971,7 @@ def summarize_with_fallback(
 def summarize_video(
     video_id: str, title: str, transcript: str, model: str, channel: str | None = None,
     published_at: str | None = None, reasoning_effort: str | None = None,
+    chapters: list[tuple[int, str]] | None = None,
 ) -> tuple[str, list[str]]:
     """Return an (HTML-fragment summary, tags list) tuple for the video.
 
@@ -958,7 +986,7 @@ def summarize_video(
 
     if len(chunks) == 1:
         user_message = _build_user_message(video_id, title, transcript, channel=channel,
-                                           published_at=published_at)
+                                           published_at=published_at, chapters=chapters)
     else:
         chunk_summaries = [
             _summarize_chunk(client, model, video_id, title, chunk, i, len(chunks),
@@ -966,7 +994,8 @@ def summarize_video(
             for i, chunk in enumerate(chunks)
         ]
         user_message = _build_synthesis_message(video_id, title, transcript, chunk_summaries,
-                                                channel=channel, published_at=published_at)
+                                                channel=channel, published_at=published_at,
+                                                chapters=chapters)
 
     duration = _transcript_duration(transcript)
     budget = _output_budget(duration)
@@ -1061,6 +1090,7 @@ def batch_model() -> str | None:
 def batch_request_body(
     video_id: str, title: str, transcript: str, channel: str | None = None,
     published_at: str | None = None, reasoning_effort: str | None = None,
+    chapters: list[tuple[int, str]] | None = None,
 ) -> dict | None:
     """The chat/completions body for one video's summary, or None.
 
@@ -1072,7 +1102,7 @@ def batch_request_body(
     if len(_split_transcript_chunks(transcript)) > 1:
         return None
     user_message = _build_user_message(video_id, title, transcript, channel=channel,
-                                       published_at=published_at)
+                                       published_at=published_at, chapters=chapters)
     body = {
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
