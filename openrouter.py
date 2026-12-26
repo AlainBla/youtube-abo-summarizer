@@ -70,8 +70,10 @@ uploader set: use them as the outline. Each <h3> section covers one chapter or s
 consecutive ones — merge neighbouring chapters to stay within the section count for the
 video's length — and its heading may follow the chapter title, written in German. A chapter
 whose title marks advertising (sponsor, ad, Werbung, Anzeige) is left out like any other ad
-segment. Timestamp links still point at transcript markers, never at chapter starts the
-transcript does not carry.
+segment. The chapters change the outline and nothing else: every paragraph still carries its
+inline timestamp links after the sentences they belong to, links still point at transcript
+markers, and the sections still cover the full runtime — through the last chapter to the end
+of the video, never stopping early.
 
 Name the person speaking. The user message carries the channel as
 <channel>...</channel>: use that name — "SpeckObst erklärt…", "Alex Ziskind zeigt…" — unless
